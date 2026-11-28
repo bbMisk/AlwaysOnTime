@@ -1,22 +1,52 @@
-name: Python CI
+name: CI
+
 on:
-  pull_request:
   push:
-    branches: [ "main" ]
+    branches: [main]
+  pull_request:
+    branches: [main]
+
 jobs:
-  test:
+  backend:
+    name: Backend (Ruff, Mypy, Pytest)
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
-      - name: Install deps
+          python-version: "3.12"
+      - name: Install backend + dev dependencies
         run: |
-          python -m venv .venv
-          . .venv/bin/activate
-          pip install -r requirements.txt
-      - name: Run tests
-        run: |
-          . .venv/bin/activate
-          pytest -q
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+      - name: Lint (ruff)
+        run: ruff check app tests
+      - name: Typecheck (mypy)
+        run: mypy app
+      - name: Test (pytest)
+        run: pytest -v
+
+  frontend:
+    name: Frontend (Typecheck, Vitest, Vite Build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install dependencies
+        run: npm ci
+      - name: Typecheck (tsc)
+        run: npm run typecheck
+      - name: Unit tests (vitest)
+        run: npm run test
+      - name: Production build (vite)
+        run: npm run build

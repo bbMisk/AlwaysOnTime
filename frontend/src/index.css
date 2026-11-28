@@ -1,0 +1,130 @@
+@import "tailwindcss";
+@import "maplibre-gl/dist/maplibre-gl.css";
+
+@layer base {
+  :root {
+    --surface: rgba(255, 255, 255, 0.94);
+    --surface-solid: #ffffff;
+    --surface-muted: #f4f4f5;
+    --surface-hover: #ececef;
+    --ink: #09090b;
+    --ink-secondary: #52525b;
+    --ink-muted: #71717a;
+    --line: rgba(9, 9, 11, 0.09);
+    --line-strong: rgba(9, 9, 11, 0.16);
+    --accent: #09090b;
+    --accent-fg: #ffffff;
+    --emerald: #059669;
+    --emerald-soft: rgba(5, 150, 105, 0.11);
+    --amber: #d97706;
+    --amber-soft: rgba(217, 119, 6, 0.12);
+    --crimson: #dc2626;
+    --crimson-soft: rgba(220, 38, 38, 0.11);
+    --panel-shadow: 0 12px 36px rgba(9, 9, 11, 0.12), 0 1px 2px rgba(9, 9, 11, 0.06);
+  }
+
+  .dark {
+    --surface: rgba(15, 17, 22, 0.94);
+    --surface-solid: #14161c;
+    --surface-muted: #1e212a;
+    --surface-hover: #2a2e3a;
+    --ink: #fafafa;
+    --ink-secondary: #d4d4d8;
+    --ink-muted: #a1a1aa;
+    --line: rgba(255, 255, 255, 0.13);
+    --line-strong: rgba(255, 255, 255, 0.24);
+    --accent: #fafafa;
+    --accent-fg: #09090b;
+    --emerald: #34d399;
+    --emerald-soft: rgba(52, 211, 153, 0.16);
+    --amber: #fbbf24;
+    --amber-soft: rgba(251, 191, 36, 0.16);
+    --crimson: #f87171;
+    --crimson-soft: rgba(248, 113, 113, 0.16);
+    --panel-shadow: 0 18px 48px rgba(0, 0, 0, 0.62), 0 1px 2px rgba(0, 0, 0, 0.4);
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    width: 100%;
+    overflow: hidden;
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', sans-serif;
+    background: var(--surface-solid);
+    color: var(--ink);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+}
+
+.font-mono-num {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.glass-panel {
+  background: var(--surface);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid var(--line);
+  box-shadow: var(--panel-shadow);
+}
+
+/* Subtle custom scrollbars inside side rail */
+.rail-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+.rail-scroll::-webkit-scrollbar {
+  width: 5px;
+}
+.rail-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.rail-scroll::-webkit-scrollbar-thumb {
+  background: var(--line-strong);
+  border-radius: 9999px;
+}
+
+/* MapLibre popup theming */
+.maplibregl-popup-content {
+  background: var(--surface-solid) !important;
+  color: var(--ink) !important;
+  border: 1px solid var(--line-strong) !important;
+  border-radius: 10px !important;
+  padding: 10px 12px !important;
+  box-shadow: var(--panel-shadow) !important;
+  font-family: 'Inter', sans-serif !important;
+}
+
+.maplibregl-popup-tip {
+  border-top-color: var(--surface-solid) !important;
+  border-bottom-color: var(--surface-solid) !important;
+}
+
+.maplibregl-ctrl-group {
+  background: var(--surface) !important;
+  border: 1px solid var(--line) !important;
+  box-shadow: var(--panel-shadow) !important;
+  border-radius: 10px !important;
+  overflow: hidden;
+}
+
+.maplibregl-ctrl-group button {
+  border-color: var(--line) !important;
+}
+
+.dark .maplibregl-ctrl-icon {
+  filter: invert(0.9);
+}
+
+.maplibregl-ctrl-attrib {
+  background: var(--surface) !important;
+  color: var(--ink-muted) !important;
+  font-size: 10px !important;
+}
+
+.maplibregl-ctrl-attrib a {
+  color: var(--ink-secondary) !important;
+}

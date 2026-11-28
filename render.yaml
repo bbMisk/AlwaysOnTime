@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: alwaysontime
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: AOT_ENV
+        value: production
+      - key: AOT_SECRET_KEY
+        generateValue: true
+      - key: AOT_LOG_LEVEL
+        value: INFO
