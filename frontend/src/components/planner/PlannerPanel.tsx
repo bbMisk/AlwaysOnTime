@@ -4,13 +4,15 @@ import {
   ArrowUpDown,
   Bookmark,
   Check,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Footprints,
   Loader2,
   Pencil,
-  RefreshCw,
   Search,
   ShieldCheck,
+  SlidersHorizontal,
   X,
 } from 'lucide-react';
 import { api } from '../../api/client';
@@ -20,8 +22,8 @@ import { formatDistance } from '../../lib/mta';
 import { type EndpointValue, useAppStore } from '../../store/useAppStore';
 import type { BufferProfile } from '../../types/api';
 import { CommuteHub } from './CommuteHub';
+import { HeroRouteAnswer } from './HeroRouteAnswer';
 import { LocationCombobox } from './LocationCombobox';
-import { RouteCard } from './RouteCard';
 import { RouteDetailView } from './RouteDetailView';
 
 const RISK_TIERS: readonly { id: BufferProfile; key: 'tightBuffer' | 'smartBuffer' | 'guaranteedBuffer' }[] = [
@@ -62,6 +64,7 @@ export function PlannerPanel() {
   const { saveCommute } = useCommutes();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [optionsOpen, setOptionsOpen] = useState(false);
   const [savingCommute, setSavingCommute] = useState(false);
   const [commuteName, setCommuteName] = useState('');
   const [commuteJustSaved, setCommuteJustSaved] = useState(false);
@@ -117,6 +120,7 @@ export function PlannerPanel() {
       if (!ctrl.signal.aborted) {
         setPlanResponse(res, { preserveView: opts?.preserveView });
         setCommuteJustSaved(false);
+        setOptionsOpen(false);
       }
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') return;
@@ -128,14 +132,12 @@ export function PlannerPanel() {
     }
   };
 
-  // React to external triggers (Commute Hub, Starter Trips, Map Pins, Station shortcuts)
   useEffect(() => {
     if (!planTrigger) return;
     void runPlan(planTrigger);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [planTrigger?.nonce]);
 
-  // Auto-refresh active plan every 30s without disrupting detail/tracking views
   useEffect(() => {
     if (!planResponse) return;
     const id = window.setInterval(() => {
@@ -183,23 +185,34 @@ export function PlannerPanel() {
     );
   }
 
+  const hasCustomOptions = bufferProfile !== 'zero_risk' || accessibleOnly;
+
   return (
-    <div className="flex flex-col gap-3">
-      {/* Collapsed Compact Trip Summary Bar (after search, gives full above-the-fold route comparison!) */}
+    <div className="flex flex-col gap-3.5">
+      {/* Ultra-Clean Compact Trip Summary Bar (after planning) */}
       {planResponse && !formExpanded ? (
         <div
-          className="rounded-xl p-3 space-y-2.5"
+          className="rounded-xl px-3.5 py-2.5 space-y-2"
           style={{ background: 'var(--surface-muted)', border: '1px solid var(--line)' }}
         >
-          <div className="flex items-start justify-between gap-2">
-            <div className="min-w-0 space-y-1 text-[12.5px] font-semibold leading-tight">
-              <div className="flex items-center gap-2 min-w-0">
-                <span className="w-2 h-2 rounded-full shrink-0" style={{ background: 'var(--emerald)' }} />
-                <span className="truncate">{origin.label || planResponse.origin.display_name}</span>
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <div className="text-[12.5px] font-semibold truncate" style={{ color: 'var(--ink)' }}>
+                {(origin.label || planResponse.origin.display_name).split(',')[0]} →{' '}
+                {(destination.label || planResponse.destination.display_name).split(',')[0]}
               </div>
-              <div className="flex items-center gap-2 min-w-0">
-                <span className="w-2 h-2 rounded-[2px] shrink-0" style={{ background: 'var(--crimson)' }} />
-                <span className="truncate">{destination.label || planResponse.destination.display_name}</span>
+              <div className="text-[11px] text-[var(--ink-muted)] mt-0.5 flex items-center gap-1.5">
+                <span>
+                  {mode === 'arrive_by'
+                    ? `${t(locale, 'arriveBy')} ${planResponse.routes[0]?.leave_by.target_arrival_time ?? arriveBy}`
+                    : t(locale, 'leaveNow')}
+                </span>
+                {bufferProfile !== 'zero_risk' && mode === 'arrive_by' && (
+                  <span>
+                    · {t(locale, bufferProfile === 'tight' ? 'tightBuffer' : 'smartBuffer')}
+                  </span>
+                )}
+                {accessibleOnly && <span>· ADA</span>}
               </div>
             </div>
 
@@ -232,7 +245,6 @@ export function PlannerPanel() {
             </div>
           </div>
 
-          {/* Inline 1-Click Save Commute Name Strip */}
           {savingCommute && (
             <form onSubmit={handleSaveCommute} className="flex items-center gap-1.5 pt-1">
               <input
@@ -263,64 +275,9 @@ export function PlannerPanel() {
               </button>
             </form>
           )}
-
-          {/* Inline Instant Risk / Mode Switcher (recalculates in ~15ms!) */}
-          <div className="flex items-center justify-between gap-1 pt-2 flex-nowrap" style={{ borderTop: '1px solid var(--line)' }}>
-            <div className="inline-flex items-center gap-1 min-w-0">
-              <button
-                type="button"
-                onClick={() => {
-                  const nextMode = mode === 'arrive_by' ? 'leave_now' : 'arrive_by';
-                  setMode(nextMode);
-                  void runPlan({ mode: nextMode });
-                }}
-                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10.5px] font-semibold cursor-pointer whitespace-nowrap shrink-0"
-                style={{ background: 'var(--surface-solid)', border: '1px solid var(--line)', color: 'var(--ink)' }}
-              >
-                <Clock className="w-3 h-3 text-[var(--ink-muted)]" />
-                <span>
-                  {mode === 'arrive_by'
-                    ? `${planResponse.routes[0]?.leave_by.target_arrival_time ?? arriveBy}`
-                    : t(locale, 'leaveNow')}
-                </span>
-              </button>
-
-              {mode === 'arrive_by' && (
-                <div className="inline-flex p-0.5 rounded-md text-[10.5px] font-semibold shrink-0" style={{ background: 'var(--surface-solid)', border: '1px solid var(--line)' }}>
-                  {RISK_TIERS.map((tier) => (
-                    <button
-                      key={tier.id}
-                      type="button"
-                      onClick={() => {
-                        setBufferProfile(tier.id);
-                        void runPlan({ bufferProfile: tier.id });
-                      }}
-                      className="px-1.5 py-0.5 rounded cursor-pointer transition-colors"
-                      style={{
-                        background: bufferProfile === tier.id ? 'var(--accent)' : 'transparent',
-                        color: bufferProfile === tier.id ? 'var(--accent-fg)' : 'var(--ink-muted)',
-                      }}
-                    >
-                      {t(locale, tier.key)}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            <button
-              type="button"
-              onClick={() => void runPlan(undefined, { preserveView: true })}
-              className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-[var(--ink-muted)] hover:text-[var(--ink)] cursor-pointer shrink-0"
-              title={t(locale, 'refresh')}
-            >
-              <RefreshCw className={`w-3 h-3 ${loading ? 'animate-spin' : ''}`} />
-              <span className="font-mono-num">{planResponse.generated_at}</span>
-            </button>
-          </div>
         </div>
       ) : (
-        /* Expanded Smart Trip Composer */
+        /* Clean, Quiet Trip Composer (Zero Jargon — Buffer & ADA tucked in Options) */
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -358,10 +315,10 @@ export function PlannerPanel() {
             </button>
           </div>
 
-          {/* Primary Arrive-By / Leave-Now Switch + ADA Toggle */}
+          {/* Single Clean Timing Row: Arrive by [Time] | Leave now */}
           <div className="flex items-center justify-between gap-2">
             <div
-              className="inline-flex p-0.5 rounded-lg text-[11.5px] font-semibold"
+              className="inline-flex p-0.5 rounded-lg text-[12px] font-semibold"
               style={{ background: 'var(--surface-muted)', border: '1px solid var(--line)' }}
             >
               <button
@@ -389,60 +346,28 @@ export function PlannerPanel() {
               </button>
             </div>
 
-            <button
-              type="button"
-              onClick={() => setAccessibleOnly(!accessibleOnly)}
-              aria-pressed={accessibleOnly}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11.5px] font-semibold cursor-pointer transition-colors"
-              style={{
-                background: accessibleOnly ? 'var(--emerald-soft)' : 'var(--surface-muted)',
-                color: accessibleOnly ? 'var(--emerald)' : 'var(--ink-secondary)',
-                border: accessibleOnly ? '1px solid var(--emerald)' : '1px solid var(--line)',
-              }}
-            >
-              <Accessibility className="w-3.5 h-3.5" />
-              <span>{t(locale, 'adaOnly')}</span>
-            </button>
-          </div>
-
-          {/* Arrive-By Time & 3-Tier Guarantee Selector */}
-          {mode === 'arrive_by' && (
-            <div
-              className="flex items-center justify-between gap-2 p-2 rounded-lg"
-              style={{ background: 'var(--surface-muted)', border: '1px solid var(--line)' }}
-            >
+            {mode === 'arrive_by' && (
               <input
                 type="time"
                 value={arriveBy}
                 onChange={(e) => setArriveBy(e.target.value)}
                 aria-label="Target arrival time"
-                className="font-mono-num text-[12.5px] font-bold bg-transparent outline-none px-1"
-                style={{ color: 'var(--ink)' }}
+                className="h-8 px-2 rounded-lg font-mono-num text-[12.5px] font-bold outline-none"
+                style={{
+                  background: 'var(--surface-muted)',
+                  border: '1px solid var(--line)',
+                  color: 'var(--ink)',
+                }}
               />
-              <div className="inline-flex gap-0.5 text-[11px] font-semibold">
-                {RISK_TIERS.map((tier) => (
-                  <button
-                    key={tier.id}
-                    type="button"
-                    onClick={() => setBufferProfile(tier.id)}
-                    className="px-2 py-0.5 rounded cursor-pointer transition-colors"
-                    style={{
-                      background: bufferProfile === tier.id ? 'var(--accent)' : 'transparent',
-                      color: bufferProfile === tier.id ? 'var(--accent-fg)' : 'var(--ink-muted)',
-                    }}
-                  >
-                    {t(locale, tier.key)}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
+            )}
+          </div>
 
+          {/* Primary Action */}
           <div className="flex items-center gap-2">
             <button
               type="submit"
               disabled={loading || !origin.label.trim() || !destination.label.trim()}
-              className="flex-1 h-10 rounded-lg text-[13px] font-semibold inline-flex items-center justify-center gap-2 transition-opacity disabled:opacity-45 cursor-pointer"
+              className="flex-1 h-10 rounded-xl text-[13px] font-semibold inline-flex items-center justify-center gap-2 transition-opacity disabled:opacity-45 cursor-pointer"
               style={{ background: 'var(--accent)', color: 'var(--accent-fg)' }}
             >
               {loading ? (
@@ -453,7 +378,7 @@ export function PlannerPanel() {
               ) : (
                 <>
                   {mode === 'arrive_by' ? <ShieldCheck className="w-4 h-4" /> : <Search className="w-3.5 h-3.5" />}
-                  <span>{t(locale, 'findRoutes')}</span>
+                  <span>{mode === 'arrive_by' ? t(locale, 'findRoutes') : t(locale, 'findRouteNow')}</span>
                 </>
               )}
             </button>
@@ -462,11 +387,84 @@ export function PlannerPanel() {
               <button
                 type="button"
                 onClick={() => setFormExpanded(false)}
-                className="h-10 px-3 rounded-lg text-[12px] font-semibold cursor-pointer hover:bg-[var(--surface-hover)]"
+                className="h-10 px-3 rounded-xl text-[12px] font-semibold cursor-pointer hover:bg-[var(--surface-hover)]"
                 style={{ background: 'var(--surface-muted)', border: '1px solid var(--line)' }}
               >
                 {t(locale, 'cancel')}
               </button>
+            )}
+          </div>
+
+          {/* Quiet Progressive Disclosure: Buffer & ADA tucked neatly out of the way */}
+          <div>
+            <button
+              type="button"
+              onClick={() => setOptionsOpen((v) => !v)}
+              aria-expanded={optionsOpen}
+              className="inline-flex items-center gap-1.5 text-[11.5px] font-medium hover:text-[var(--ink)] cursor-pointer transition-colors"
+              style={{ color: hasCustomOptions ? 'var(--ink)' : 'var(--ink-muted)' }}
+            >
+              <SlidersHorizontal className="w-3 h-3" />
+              <span>
+                {t(locale, 'options')}
+                {hasCustomOptions &&
+                  ` (${[
+                    bufferProfile !== 'zero_risk'
+                      ? t(locale, bufferProfile === 'tight' ? 'tightBuffer' : 'smartBuffer')
+                      : null,
+                    accessibleOnly ? 'ADA' : null,
+                  ]
+                    .filter(Boolean)
+                    .join(', ')})`}
+              </span>
+              {optionsOpen ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+            </button>
+
+            {optionsOpen && (
+              <div
+                className="mt-2 p-3 rounded-xl space-y-2.5"
+                style={{ background: 'var(--surface-muted)', border: '1px solid var(--line)' }}
+              >
+                {mode === 'arrive_by' && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11.5px] font-medium" style={{ color: 'var(--ink-secondary)' }}>
+                      {t(locale, 'bufferHeading')}
+                    </span>
+                    <div
+                      className="inline-flex p-0.5 rounded-lg text-[11px] font-semibold"
+                      style={{ background: 'var(--surface-solid)', border: '1px solid var(--line)' }}
+                    >
+                      {RISK_TIERS.map((tier) => (
+                        <button
+                          key={tier.id}
+                          type="button"
+                          onClick={() => setBufferProfile(tier.id)}
+                          className="px-2 py-0.5 rounded-md cursor-pointer transition-colors"
+                          style={{
+                            background: bufferProfile === tier.id ? 'var(--accent)' : 'transparent',
+                            color: bufferProfile === tier.id ? 'var(--accent-fg)' : 'var(--ink-muted)',
+                          }}
+                        >
+                          {t(locale, tier.key)}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <label className="flex items-center justify-between gap-2 cursor-pointer text-[11.5px] font-medium">
+                  <span className="inline-flex items-center gap-1.5" style={{ color: 'var(--ink-secondary)' }}>
+                    <Accessibility className="w-3.5 h-3.5" />
+                    <span>{t(locale, 'adaOnly')}</span>
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={accessibleOnly}
+                    onChange={(e) => setAccessibleOnly(e.target.checked)}
+                    className="w-4 h-4 accent-[var(--emerald)] cursor-pointer"
+                  />
+                </label>
+              </div>
             )}
           </div>
         </form>
@@ -482,35 +480,30 @@ export function PlannerPanel() {
         </div>
       )}
 
-      {/* Results List vs Commute Hub */}
+      {/* Results: Single Hero Answer OR Home Commute Hub */}
       {planResponse ? (
-        <div className="space-y-2.5">
+        <div className="space-y-3">
           {planResponse.direct_walk_hint && (
             <div
-              className="rounded-lg px-3 py-2 text-[11.5px] flex items-center gap-2"
+              className="rounded-xl px-3.5 py-2.5 text-[12px] flex items-center gap-2"
               style={{ background: 'var(--emerald-soft)', color: 'var(--emerald)' }}
             >
-              <Footprints className="w-3.5 h-3.5 shrink-0" />
+              <Footprints className="w-4 h-4 shrink-0" />
               <span>
-                Short trip: walking directly is ~<strong>{planResponse.direct_walk_hint.duration_min} min</strong> (
+                Close enough to walk: ~<strong>{planResponse.direct_walk_hint.duration_min} min</strong> (
                 {formatDistance(planResponse.direct_walk_hint.distance_m)}).
               </span>
             </div>
           )}
 
-          <div className="space-y-2">
-            {planResponse.routes.map((route, idx) => (
-              <RouteCard
-                key={route.id}
-                route={route}
-                selected={idx === selectedRouteIndex}
-                locale={locale}
-                onSelect={() => selectRoute(idx, false)}
-                onInspect={() => selectRoute(idx, true)}
-                onTrack={() => startTracking(idx)}
-              />
-            ))}
-          </div>
+          <HeroRouteAnswer
+            routes={planResponse.routes}
+            selectedIndex={selectedRouteIndex}
+            locale={locale}
+            onSelect={(idx) => selectRoute(idx, false)}
+            onInspect={() => selectRoute(selectedRouteIndex, true)}
+            onTrack={() => startTracking(selectedRouteIndex)}
+          />
         </div>
       ) : (
         <CommuteHub />

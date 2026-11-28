@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { ArrowRight, Bookmark, Clock, Loader2, MapPin, Trash2 } from 'lucide-react';
+import { ArrowRight, Bookmark, Loader2, MapPin, Trash2 } from 'lucide-react';
 import { api } from '../../api/client';
 import { useCommutes } from '../../hooks/useCommutes';
 import { t } from '../../lib/i18n';
@@ -12,8 +12,7 @@ function format24To12(hhmm: string): string {
   const h = Number(hStr);
   if (Number.isNaN(h)) return hhmm;
   const suffix = h >= 12 ? 'PM' : 'AM';
-  const h12 = h % 12 || 12;
-  return `${h12}:${mStr ?? '00'} ${suffix}`;
+  return `${h % 12 || 12}:${mStr ?? '00'} ${suffix}`;
 }
 
 export function CommuteHub() {
@@ -29,7 +28,7 @@ export function CommuteHub() {
 
   return (
     <div className="space-y-4 pt-1">
-      {/* Saved Recurring Commutes with Live Leave-By Previews */}
+      {/* Saved Recurring Commutes with Live Leave-By Times */}
       {(commutes.length > 0 || isLoading) && (
         <section className="space-y-2">
           <div className="flex items-center justify-between">
@@ -40,7 +39,7 @@ export function CommuteHub() {
             {isLoading && <Loader2 className="w-3 h-3 animate-spin text-[var(--ink-muted)]" />}
           </div>
 
-          <div className="space-y-2">
+          <div className="space-y-1.5">
             {commutes.map((item) => {
               const { commute } = item;
               const toneColor =
@@ -63,68 +62,51 @@ export function CommuteHub() {
                       accessibleOnly: commute.accessible_only,
                     })
                   }
-                  className="group rounded-xl p-3 cursor-pointer transition-colors hover:bg-[var(--surface-hover)]"
+                  className="group rounded-xl px-3.5 py-2.5 cursor-pointer transition-colors hover:bg-[var(--surface-hover)] flex items-center justify-between gap-2.5"
                   style={{ background: 'var(--surface-muted)', border: '1px solid var(--line)' }}
                 >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-[13px] font-bold truncate" style={{ color: 'var(--ink)' }}>
-                          {commute.name}
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: toneColor }} />
+                      <span className="text-[13px] font-semibold truncate">{commute.name}</span>
+                      {commute.mode === 'arrive_by' && (
+                        <span className="text-[11px] font-mono-num text-[var(--ink-muted)]">
+                          · {format24To12(commute.arrive_by)}
                         </span>
-                        {commute.mode === 'arrive_by' && (
-                          <span
-                            className="inline-flex items-center gap-0.5 text-[10.5px] font-mono-num font-semibold px-1.5 py-0.5 rounded"
-                            style={{ background: 'var(--surface-solid)', color: 'var(--ink-secondary)' }}
-                          >
-                            <Clock className="w-2.5 h-2.5" />
-                            {format24To12(commute.arrive_by)}
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-[11px] truncate mt-0.5" style={{ color: 'var(--ink-muted)' }}>
-                        {commute.origin_label} → {commute.dest_label}
-                      </div>
+                      )}
                     </div>
-
-                    <div className="flex items-start gap-1.5 shrink-0">
-                      <div className="text-right">
-                        <div className="text-[10px] font-bold uppercase tracking-wider text-[var(--ink-muted)]">
-                          {t(locale, 'leave')}
-                        </div>
-                        <div className="font-mono-num text-[14.5px] font-bold leading-tight">
-                          {item.leave_by_time === 'Now' ? t(locale, 'now') : item.leave_by_time}
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          deleteCommute.mutate(commute.id);
-                        }}
-                        aria-label={`Delete ${commute.name}`}
-                        className="p-1 rounded opacity-55 group-hover:opacity-100 hover:bg-[var(--surface-solid)] hover:text-[var(--crimson)] cursor-pointer transition-opacity"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-between gap-2 mt-2 pt-2" style={{ borderTop: '1px solid var(--line)' }}>
-                    <div className="flex items-center gap-1">
-                      {item.lines.slice(0, 4).map((l) => (
+                    <div className="flex items-center gap-1 mt-1">
+                      {item.lines.slice(0, 3).map((l) => (
                         <SubwayBullet key={l} line={l} size="xs" />
                       ))}
                       {item.total_min && (
-                        <span className="ml-1 text-[11px] font-mono-num text-[var(--ink-muted)]">
+                        <span className="text-[11px] font-mono-num text-[var(--ink-muted)] ml-0.5">
                           {item.total_min}m
                         </span>
                       )}
                     </div>
-                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold truncate" style={{ color: toneColor }}>
-                      <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: toneColor }} />
-                      <span className="truncate">{item.headline}</span>
-                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <div className="text-right">
+                      <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
+                        {t(locale, 'leave')}
+                      </div>
+                      <div className="font-mono-num text-[14px] font-bold leading-tight">
+                        {item.leave_by_time === 'Now' ? t(locale, 'now') : item.leave_by_time}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        deleteCommute.mutate(commute.id);
+                      }}
+                      aria-label={`Delete ${commute.name}`}
+                      className="p-1 rounded opacity-45 group-hover:opacity-100 hover:bg-[var(--surface-solid)] hover:text-[var(--crimson)] cursor-pointer transition-opacity"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
                   </div>
                 </div>
               );
@@ -133,7 +115,7 @@ export function CommuteHub() {
         </section>
       )}
 
-      {/* Pinned Stations Quick Strip */}
+      {/* Pinned Stations */}
       {pinnedStations.length > 0 && (
         <section className="space-y-1.5">
           <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
@@ -165,7 +147,7 @@ export function CommuteHub() {
           {t(locale, 'starterTrips')}
         </div>
         <div className="grid grid-cols-1 gap-1.5">
-          {PRESET_TRIPS.map((trip) => (
+          {PRESET_TRIPS.slice(0, 3).map((trip) => (
             <button
               key={trip.label}
               type="button"
@@ -179,18 +161,11 @@ export function CommuteHub() {
               style={{ background: 'var(--surface-muted)', border: '1px solid var(--line)' }}
             >
               <span className="truncate">{trip.label}</span>
-              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--ink-muted)] shrink-0">
-                <span>{t(locale, 'run')}</span>
-                <ArrowRight className="w-3 h-3" />
-              </span>
+              <ArrowRight className="w-3.5 h-3.5 text-[var(--ink-muted)] shrink-0" />
             </button>
           ))}
         </div>
       </section>
-
-      <p className="text-[11.5px] leading-relaxed" style={{ color: 'var(--ink-muted)' }}>
-        {t(locale, 'clickMapHint')}
-      </p>
     </div>
   );
 }
