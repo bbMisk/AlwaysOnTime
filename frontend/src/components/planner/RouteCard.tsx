@@ -1,9 +1,17 @@
 import { memo } from 'react';
-import { AlertTriangle, ArrowRight, CheckCircle2, ChevronRight, Footprints, ShieldCheck, Zap } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowRight,
+  ChevronRight,
+  Footprints,
+  Play,
+  ShieldCheck,
+  Zap,
+} from 'lucide-react';
 import { t, translateStrategyBadge, type Locale } from '../../lib/i18n';
 import type { RouteOption } from '../../types/api';
-import { ReliabilityRing } from '../common/ReliabilityRing';
 import { SubwayBullet } from '../common/SubwayBullet';
+import { ArrivalEnvelopeBar } from './ArrivalEnvelopeBar';
 
 interface RouteCardProps {
   route: RouteOption;
@@ -11,6 +19,7 @@ interface RouteCardProps {
   locale: Locale;
   onSelect: () => void;
   onInspect: () => void;
+  onTrack: () => void;
 }
 
 function StrategyIcon({ strategy }: { strategy: RouteOption['strategy'] }) {
@@ -21,149 +30,131 @@ function StrategyIcon({ strategy }: { strategy: RouteOption['strategy'] }) {
   return null;
 }
 
-export const RouteCard = memo(function RouteCard({ route, selected, locale, onSelect, onInspect }: RouteCardProps) {
-  const primary = route.trains[0];
-  const backup = route.trains[1];
-  const isArriveBy = route.leave_by.mode === 'arrive_by';
-  const isFutureArriveBy = isArriveBy && route.leave_by.leave_by_time !== 'Now';
+function relativeLeaveHint(leaveEpoch: number | null): string | null {
+  if (!leaveEpoch) return null;
+  const diffMin = Math.round((leaveEpoch * 1000 - Date.now()) / 60_000);
+  if (diffMin <= 1) return null;
+  if (diffMin < 60) return `in ${diffMin}m`;
+  const hrs = Math.floor(diffMin / 60);
+  const mins = diffMin % 60;
+  if (hrs < 4) return mins > 0 ? `in ${hrs}h ${mins}m` : `in ${hrs}h`;
+  return null;
+}
 
-  const catchTone =
-    route.catchability.status === 'comfortable'
+export const RouteCard = memo(function RouteCard({
+  route,
+  selected,
+  locale,
+  onSelect,
+  onInspect,
+  onTrack,
+}: RouteCardProps) {
+  const primary = route.trains[0];
+  const isArriveBy = route.leave_by.mode === 'arrive_by';
+  const relHint = isArriveBy ? relativeLeaveHint(route.leave_by.leave_by_epoch) : null;
+
+  const confColor =
+    route.reliability_score >= 82
       ? 'var(--emerald)'
-      : route.catchability.status === 'brisk'
-        ? 'var(--ink-secondary)'
-        : route.catchability.status === 'tight'
-          ? 'var(--amber)'
-          : route.catchability.status === 'risk'
-            ? 'var(--crimson)'
-            : 'var(--ink-muted)';
+      : route.reliability_score >= 65
+        ? 'var(--amber)'
+        : 'var(--crimson)';
+  const confSoft =
+    route.reliability_score >= 82
+      ? 'var(--emerald-soft)'
+      : route.reliability_score >= 65
+        ? 'var(--amber-soft)'
+        : 'var(--crimson-soft)';
+  const confLabel =
+    route.reliability_score >= 82
+      ? t(locale, 'confidenceHigh')
+      : route.reliability_score >= 65
+        ? t(locale, 'confidenceMed')
+        : t(locale, 'confidenceLow');
 
   return (
     <article
       onClick={onSelect}
-      className="rounded-xl p-3.5 cursor-pointer transition-all"
+      className="rounded-xl p-3.5 cursor-pointer transition-all space-y-2.5"
       style={{
         background: selected ? 'var(--surface-solid)' : 'var(--surface-muted)',
         border: selected ? '1.5px solid var(--ink)' : '1px solid var(--line)',
       }}
     >
-      {/* Top strategy & confidence row */}
-      <div className="flex items-center justify-between gap-2 mb-2.5">
-        <div className="flex items-center gap-1.5 flex-wrap min-w-0">
-          <StrategyIcon strategy={route.strategy} />
-          <span className="text-[12px] font-semibold tracking-tight" style={{ color: 'var(--ink)' }}>
-            {route.strategy_badges.map((b) => translateStrategyBadge(locale, b)).join(' · ')}
-          </span>
-          <span
-            className="text-[10.5px] font-medium px-1.5 py-0.5 rounded"
-            style={{ background: 'var(--surface-hover)', color: 'var(--ink-secondary)' }}
-          >
-            {route.transfer_count === 0
-              ? t(locale, 'direct')
-              : `${route.transfer_count} ${route.transfer_count === 1 ? t(locale, 'transfer') : t(locale, 'transfers')}`}
-          </span>
-        </div>
-        <ReliabilityRing score={route.reliability_score} size={32} />
-      </div>
+      {/* Row 1: Actionable Hero Time + Plain-English Confidence Pill */}
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <div className="flex items-center gap-1.5 flex-wrap mb-1">
+            <StrategyIcon strategy={route.strategy} />
+            <span className="text-[11.5px] font-semibold tracking-tight" style={{ color: 'var(--ink)' }}>
+              {route.strategy_badges.map((b) => translateStrategyBadge(locale, b)).join(' · ')}
+            </span>
+            <span className="text-[10.5px]" style={{ color: 'var(--ink-muted)' }}>
+              ·{' '}
+              {route.transfer_count === 0
+                ? t(locale, 'direct')
+                : `${route.transfer_count} ${route.transfer_count === 1 ? t(locale, 'transfer') : t(locale, 'transfers')}`}
+            </span>
+          </div>
 
-      {/* Primary time & departure hero */}
-      <div className="flex items-end justify-between gap-3">
-        <div>
           {isArriveBy ? (
-            <>
-              <div className="flex items-baseline gap-1.5">
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
-                  {t(locale, 'leave')}
+            <div className="flex items-baseline gap-1.5 flex-wrap">
+              <span className="text-[10.5px] font-bold uppercase tracking-wider text-[var(--ink-muted)]">
+                {t(locale, 'leave')}
+              </span>
+              <span className="font-mono-num text-[22px] font-bold tracking-tight leading-none">
+                {route.leave_by.leave_by_time === 'Now' ? t(locale, 'now') : route.leave_by.leave_by_time}
+              </span>
+              {relHint && (
+                <span className="text-[11.5px] font-medium text-[var(--ink-muted)] font-mono-num">
+                  ({relHint})
                 </span>
-                <span className="font-mono-num text-[21px] font-bold tracking-tight leading-none">
-                  {route.leave_by.leave_by_time === 'Now' ? t(locale, 'now') : route.leave_by.leave_by_time}
-                </span>
-              </div>
-              <div className="text-[11.5px] mt-1 flex items-center gap-1.5" style={{ color: 'var(--ink-secondary)' }}>
-                <span>
-                  {t(locale, 'arrives')} <strong className="font-mono-num">{route.leave_by.estimated_arrival_time}</strong>
-                </span>
-                <span>·</span>
-                <span className="font-mono-num">{route.time_breakdown.total_min} min</span>
-              </div>
-            </>
+              )}
+              <span className="text-[11.5px] text-[var(--ink-muted)] font-mono-num">
+                · {route.time_breakdown.total_min}m
+              </span>
+            </div>
           ) : (
-            <>
+            <div className="flex items-baseline gap-2 flex-wrap">
               <div className="flex items-baseline gap-1">
-                <span className="font-mono-num text-[24px] font-bold tracking-tight leading-none">
+                <span className="font-mono-num text-[22px] font-bold tracking-tight leading-none">
                   {route.time_breakdown.total_min}
                 </span>
                 <span className="text-[12px] font-semibold text-[var(--ink-muted)]">min</span>
               </div>
-              <div className="text-[11.5px] mt-1" style={{ color: 'var(--ink-secondary)' }}>
+              <span className="text-[12px]" style={{ color: 'var(--ink-secondary)' }}>
                 {t(locale, 'arrives')}{' '}
                 <strong className="font-mono-num" style={{ color: 'var(--ink)' }}>
                   {route.leave_by.estimated_arrival_time}
                 </strong>
-                <span className="text-[var(--ink-muted)]">
-                  {' '}· {route.time_breakdown.walking_min}m {t(locale, 'walk')}
+              </span>
+              {primary && (
+                <span className="text-[11px] font-mono-num font-semibold" style={{ color: 'var(--emerald)' }}>
+                  · {primary.route_id} {primary.minutes_away === 0 ? t(locale, 'now') : `${primary.minutes_away}m`}
                 </span>
-              </div>
-            </>
+              )}
+            </div>
           )}
         </div>
 
-        {/* Right slot: Buffer/Headway for future Arrive-By, live next train countdown for Leave-Now */}
-        {isFutureArriveBy ? (
-          <div className="text-right">
-            <div className="inline-flex items-center gap-1.5">
-              <SubwayBullet line={route.segments[0]?.line ?? route.lines_used[0] ?? 'S'} size="sm" />
-              <span className="font-mono-num text-[14px] font-bold leading-none">
-                +{route.leave_by.buffer_applied_min}m
-              </span>
-            </div>
-            <div
-              className="text-[10.5px] font-medium mt-1"
-              style={{ color: route.leave_by.backup_meets_target ? 'var(--emerald)' : 'var(--amber)' }}
-            >
-              {t(locale, 'bufferLabel')}
-            </div>
-          </div>
-        ) : (
-          primary && (
-            <div className="text-right">
-              <div className="inline-flex items-center gap-1.5">
-                <SubwayBullet line={primary.route_id} size="sm" />
-                <span className="font-mono-num text-[17px] font-bold leading-none">
-                  {primary.minutes_away === 0 ? t(locale, 'now') : `${primary.minutes_away}m`}
-                </span>
-              </div>
-              <div className="text-[10.5px] font-medium mt-1" style={{ color: catchTone }}>
-                {route.catchability.label}
-              </div>
-            </div>
-          )
-        )}
+        <span
+          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold shrink-0 font-mono-num"
+          style={{ background: confSoft, color: confColor }}
+          title={`${t(locale, 'reliability')}: ${route.reliability_score}/100`}
+        >
+          <span className="w-1.5 h-1.5 rounded-full" style={{ background: confColor }} />
+          <span>{confLabel}</span>
+          <span className="opacity-80">{route.reliability_score}</span>
+        </span>
       </div>
 
-      {/* Multi-leg corridor bar */}
-      <div
-        className="flex items-center flex-wrap gap-1.5 mt-3 pt-2.5 text-[11.5px]"
-        style={{ borderTop: '1px solid var(--line)' }}
-      >
-        {route.segments.map((seg, idx) => (
-          <div key={`${seg.line}-${seg.from_station_id}-${idx}`} className="inline-flex items-center gap-1 min-w-0">
-            {idx > 0 && <ArrowRight className="w-3 h-3 text-[var(--ink-muted)] shrink-0" />}
-            <SubwayBullet line={seg.line} size="xs" />
-            {seg.alternative_lines.slice(0, 2).map((alt) => (
-              <SubwayBullet key={alt} line={alt} size="xs" className="opacity-70" />
-            ))}
-            <span className="font-medium truncate max-w-[148px]" style={{ color: 'var(--ink-secondary)' }}>
-              {idx === 0 ? seg.from_station : seg.to_station}
-            </span>
-          </div>
-        ))}
-      </div>
+      {/* Row 2: Visual Arrival-Envelope Timeline */}
+      <ArrivalEnvelopeBar route={route} locale={locale} />
 
-      {/* Alert notice (compact) */}
+      {/* Optional Compact Alert Strip */}
       {route.delays.length > 0 && (
         <div
-          className="mt-2 px-2 py-1 rounded text-[11px] font-medium flex items-center gap-1.5"
+          className="px-2 py-1 rounded-md text-[11px] font-medium flex items-center gap-1.5"
           style={{
             background: route.delays.some((d) => d.category === 'SUSPENDED')
               ? 'var(--crimson-soft)'
@@ -180,53 +171,58 @@ export const RouteCard = memo(function RouteCard({ route, selected, locale, onSe
         </div>
       )}
 
-      {/* Footer: Backup train + inline drill-down button */}
+      {/* Row 3: Corridor Bullets + Actions (Steps / Track) */}
       <div
-        className="mt-2.5 pt-2 flex items-center justify-between gap-2 text-[11px]"
+        className="pt-2 flex items-center justify-between gap-2"
         style={{ borderTop: '1px solid var(--line)' }}
       >
-        <div className="flex items-center gap-1.5 min-w-0" style={{ color: 'var(--ink-muted)' }}>
-          {isArriveBy && route.leave_by.backup_arrival_time ? (
-            <>
-              <CheckCircle2
-                className="w-3.5 h-3.5 shrink-0"
-                style={{
-                  color: route.leave_by.backup_meets_target ? 'var(--emerald)' : 'var(--amber)',
-                }}
-              />
-              <span className="truncate">
-                {t(locale, 'backup')} <strong className="font-mono-num">{route.leave_by.backup_arrival_time}</strong>
-                {route.leave_by.backup_meets_target ? ` (${t(locale, 'onTime')})` : ''}
-              </span>
-            </>
-          ) : backup ? (
-            <>
-              <span>{t(locale, 'backup')}</span>
-              <SubwayBullet line={backup.route_id} size="xs" />
-              <strong className="font-mono-num" style={{ color: 'var(--ink)' }}>
-                {backup.minutes_away}m
-              </strong>
-              <span>({backup.arrival_time})</span>
-            </>
-          ) : (
-            <span>
-              {t(locale, 'avgHeadway')} ~{route.headway.avg_gap_min}m
-            </span>
-          )}
+        <div className="flex items-center flex-wrap gap-1 min-w-0">
+          {route.segments.map((seg, idx) => (
+            <div key={`${seg.line}-${seg.from_station_id}-${idx}`} className="inline-flex items-center gap-1 min-w-0">
+              {idx > 0 && <ArrowRight className="w-3 h-3 text-[var(--ink-muted)] shrink-0" />}
+              <SubwayBullet line={seg.line} size="xs" />
+              {seg.alternative_lines.slice(0, 1).map((alt) => (
+                <SubwayBullet key={alt} line={alt} size="xs" className="opacity-65" />
+              ))}
+              {idx === 0 && (
+                <span className="text-[11px] font-medium truncate max-w-[104px]" style={{ color: 'var(--ink-secondary)' }}>
+                  {seg.from_station}
+                </span>
+              )}
+            </div>
+          ))}
         </div>
 
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onInspect();
-          }}
-          className="inline-flex items-center gap-0.5 font-semibold hover:underline shrink-0 cursor-pointer"
-          style={{ color: 'var(--ink)' }}
-        >
-          <span>{t(locale, 'steps')}</span>
-          <ChevronRight className="w-3.5 h-3.5" />
-        </button>
+        <div className="inline-flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onInspect();
+            }}
+            className="inline-flex items-center gap-0.5 px-2 py-1 rounded-md text-[11.5px] font-semibold hover:bg-[var(--surface-hover)] cursor-pointer transition-colors"
+            style={{ color: 'var(--ink-secondary)' }}
+          >
+            <span>{t(locale, 'steps')}</span>
+            <ChevronRight className="w-3.5 h-3.5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onTrack();
+            }}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11.5px] font-semibold cursor-pointer transition-opacity hover:opacity-90"
+            style={{
+              background: selected ? 'var(--accent)' : 'var(--surface-hover)',
+              color: selected ? 'var(--accent-fg)' : 'var(--ink)',
+            }}
+          >
+            <Play className="w-3 h-3 fill-current" />
+            <span>{t(locale, 'track')}</span>
+          </button>
+        </div>
       </div>
     </article>
   );

@@ -9,6 +9,7 @@ import {
   Clock,
   Footprints,
   MapPin,
+  Play,
   ShieldCheck,
 } from 'lucide-react';
 import { t } from '../../lib/i18n';
@@ -17,13 +18,15 @@ import { useAppStore, useMapInteraction } from '../../store/useAppStore';
 import type { RouteOption } from '../../types/api';
 import { ReliabilityRing } from '../common/ReliabilityRing';
 import { SubwayBullet } from '../common/SubwayBullet';
+import { ArrivalEnvelopeBar } from './ArrivalEnvelopeBar';
 
 interface RouteDetailViewProps {
   route: RouteOption;
   onBack: () => void;
+  onStartTracking: () => void;
 }
 
-export function RouteDetailView({ route, onBack }: RouteDetailViewProps) {
+export function RouteDetailView({ route, onBack, onStartTracking }: RouteDetailViewProps) {
   const { locale, openStation } = useAppStore();
   const { setHoveredLegIndex, focusMapOnCoords } = useMapInteraction();
   const [expandedLegs, setExpandedLegs] = useState<Record<number, boolean>>({});
@@ -52,8 +55,8 @@ export function RouteDetailView({ route, onBack }: RouteDetailViewProps) {
         </div>
       </div>
 
-      {/* Leave-By & Reliability Breakdown Box */}
-      <div className="rounded-xl p-3 space-y-2" style={{ background: 'var(--surface-muted)', border: '1px solid var(--line)' }}>
+      {/* Leave-By, Arrival Envelope & Reliability Breakdown Box */}
+      <div className="rounded-xl p-3 space-y-2.5" style={{ background: 'var(--surface-muted)', border: '1px solid var(--line)' }}>
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 text-[12px] font-semibold">
             <Clock className="w-3.5 h-3.5 text-[var(--ink-muted)]" />
@@ -67,17 +70,19 @@ export function RouteDetailView({ route, onBack }: RouteDetailViewProps) {
             </span>
           </div>
         </div>
-        {route.leave_by.backup_arrival_time && (
-          <div className="text-[11px]" style={{ color: 'var(--ink-secondary)' }}>
-            {t(locale, 'missedBackupArrives')}{' '}
-            <strong className="font-mono-num">{route.leave_by.backup_arrival_time}</strong>
-            {route.leave_by.target_arrival_time && (
-              <span>
-                {' '}· {t(locale, 'targetLabel')} {route.leave_by.target_arrival_time}
-              </span>
-            )}
-          </div>
-        )}
+
+        <ArrivalEnvelopeBar route={route} locale={locale} />
+
+        {/* Primary CTA: Launch Live Departure Companion */}
+        <button
+          type="button"
+          onClick={onStartTracking}
+          className="w-full h-9 rounded-lg text-[12.5px] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-opacity hover:opacity-90"
+          style={{ background: 'var(--accent)', color: 'var(--accent-fg)' }}
+        >
+          <Play className="w-3.5 h-3.5 fill-current" />
+          <span>{t(locale, 'startTracking')}</span>
+        </button>
 
         {/* Transparent Reliability Score Factor Breakdown */}
         <div className="pt-2 space-y-1.5" style={{ borderTop: '1px solid var(--line)' }}>

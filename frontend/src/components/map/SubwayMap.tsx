@@ -33,10 +33,36 @@ function stationsToGeoJSON(stations: Station[], lineFilter: string | null): Feat
   };
 }
 
-function trainsToGeoJSON(trains: LiveTrain[], lineFilter: string | null): FeatureCollection {
-  const filtered = lineFilter
-    ? trains.filter((t) => t.base_route_id === lineFilter || t.route_id === lineFilter)
-    : trains;
+function trainsToGeoJSON(
+  trains: LiveTrain[],
+  opts: {
+    lineFilter: string | null;
+    selectedRoute: RouteOption | null;
+    showAllTrains: boolean;
+  }
+): FeatureCollection {
+  let filtered: LiveTrain[];
+  let focused = false;
+
+  if (opts.lineFilter) {
+    filtered = trains.filter((t) => t.base_route_id === opts.lineFilter || t.route_id === opts.lineFilter);
+  } else if (opts.selectedRoute && !opts.showAllTrains) {
+    // Route-scoped live trains: only show live trains serving Leg 1 in the boarding direction!
+    const seg0 = opts.selectedRoute.segments[0];
+    if (!seg0) return EMPTY_FC;
+    const allowed = new Set([seg0.line, ...seg0.alternative_lines]);
+    filtered = trains.filter(
+      (t) =>
+        (allowed.has(t.base_route_id) || allowed.has(t.route_id)) &&
+        (!seg0.direction || !t.direction || t.direction === seg0.direction)
+    );
+    focused = true;
+  } else if (opts.showAllTrains) {
+    filtered = trains;
+  } else {
+    return EMPTY_FC;
+  }
+
   return {
     type: 'FeatureCollection',
     features: filtered.map((t) => ({
@@ -50,6 +76,7 @@ function trainsToGeoJSON(trains: LiveTrain[], lineFilter: string | null): Featur
         direction_label: t.direction_label,
         color: t.color,
         text_color: t.text_color,
+        focused: focused ? 1 : 0,
       },
       geometry: {
         type: 'Point',
@@ -60,18 +87,40 @@ function trainsToGeoJSON(trains: LiveTrain[], lineFilter: string | null): Featur
 }
 
 function buildRouteOverlay(
-  route: RouteOption | null,
+  routes: RouteOption[],
+  selectedIdx: number,
   originCoords: [number, number] | null,
   destCoords: [number, number] | null
 ): {
+  altLegs: FeatureCollection;
   walks: FeatureCollection;
   legs: FeatureCollection;
   stops: FeatureCollection;
   endpoints: FeatureCollection;
 } {
+  const route = routes[selectedIdx] ?? null;
   if (!route || !originCoords || !destCoords) {
-    return { walks: EMPTY_FC, legs: EMPTY_FC, stops: EMPTY_FC, endpoints: EMPTY_FC };
+    return { altLegs: EMPTY_FC, walks: EMPTY_FC, legs: EMPTY_FC, stops: EMPTY_FC, endpoints: EMPTY_FC };
   }
+
+  // Clickable muted alternative corridors rendered underneath the selected route
+  const altFeatures: FeatureCollection['features'] = [];
+  routes.forEach((r, rIdx) => {
+    if (rIdx === selectedIdx) return;
+    r.segments.forEach((seg) => {
+      if (seg.geometry.length >= 2) {
+        altFeatures.push({
+          type: 'Feature',
+          properties: {
+            route_idx: rIdx,
+            line: seg.line,
+            color: seg.color,
+          },
+          geometry: { type: 'LineString', coordinates: seg.geometry },
+        });
+      }
+    });
+  });
 
   const walkFeatures: FeatureCollection<Geometry, GeoJsonProperties>['features'] = [];
   if (route.origin_station.walk_geometry.length >= 2) {
@@ -135,6 +184,7 @@ function buildRouteOverlay(
   ];
 
   return {
+    altLegs: { type: 'FeatureCollection', features: altFeatures },
     walks: { type: 'FeatureCollection', features: walkFeatures },
     legs: { type: 'FeatureCollection', features: legFeatures },
     stops: { type: 'FeatureCollection', features: stopFeatures },
@@ -159,8 +209,8 @@ function entrancesToGeoJSON(entrances: StationEntrance[]): FeatureCollection {
 function getRailPadding(): maplibregl.PaddingOptions {
   const isDesktop = window.innerWidth >= 768;
   return isDesktop
-    ? { left: 448, right: 64, top: 88, bottom: 64 }
-    : { left: 32, right: 32, top: 72, bottom: Math.round(window.innerHeight * 0.44) };
+    ? { left: 452, right: 64, top: 82, bottom: 64 }
+    : { left: 28, right: 28, top: 68, bottom: Math.round(window.innerHeight * 0.48) };
 }
 
 function setSourceData(map: maplibregl.Map | null, loaded: boolean, id: string, data: FeatureCollection) {
@@ -177,16 +227,18 @@ export function SubwayMap() {
   const {
     theme,
     showTracks,
-    showTrains,
+    showAllTrains,
     showStations,
     activeLineFilter,
     planResponse,
+    selectedRouteIndex,
     selectedRoute,
     selectedStationId,
     openStation,
+    selectRoute,
   } = useAppStore();
 
-  const { hoveredLegIndex, mapFocus } = useMapInteraction();
+  const { hoveredLegIndex, mapFocus, mapPin, setMapPin } = useMapInteraction();
 
   const { data: trackShapes } = useQuery({
     queryKey: ['network-shapes'],
@@ -200,11 +252,13 @@ export function SubwayMap() {
     staleTime: Infinity,
   });
 
+  const needsTrains = showAllTrains || Boolean(activeLineFilter) || Boolean(selectedRoute);
   const { data: liveTrains = [] } = useQuery({
     queryKey: ['live-trains'],
     queryFn: () => api.getLiveTrains(null),
+    enabled: needsTrains,
     staleTime: 15_000,
-    refetchInterval: 25_000,
+    refetchInterval: needsTrains ? 25_000 : false,
   });
 
   const { data: stationDetail } = useQuery({
@@ -228,18 +282,24 @@ export function SubwayMap() {
   );
 
   const trainsGeo = useMemo(
-    () => trainsToGeoJSON(liveTrains, activeLineFilter),
-    [liveTrains, activeLineFilter]
+    () =>
+      trainsToGeoJSON(liveTrains, {
+        lineFilter: activeLineFilter,
+        selectedRoute,
+        showAllTrains,
+      }),
+    [liveTrains, activeLineFilter, selectedRoute, showAllTrains]
   );
 
   const routeOverlay = useMemo(
     () =>
       buildRouteOverlay(
-        selectedRoute,
+        planResponse?.routes ?? [],
+        selectedRouteIndex,
         planResponse ? [planResponse.origin.longitude, planResponse.origin.latitude] : null,
         planResponse ? [planResponse.destination.longitude, planResponse.destination.latitude] : null
       ),
-    [selectedRoute, planResponse]
+    [planResponse, selectedRouteIndex]
   );
 
   const entrancesGeo = useMemo(
@@ -247,15 +307,32 @@ export function SubwayMap() {
     [stationDetail]
   );
 
-  // Latest data snapshot ref so `style.load` re-hydrates cleanly on theme switch
+  const mapPinGeo = useMemo<FeatureCollection>(
+    () =>
+      mapPin
+        ? {
+            type: 'FeatureCollection',
+            features: [
+              {
+                type: 'Feature',
+                properties: {},
+                geometry: { type: 'Point', coordinates: [mapPin.lon, mapPin.lat] },
+              },
+            ],
+          }
+        : EMPTY_FC,
+    [mapPin]
+  );
+
   const latestSnapshot = {
     filteredShapes,
     stationsGeo,
     trainsGeo,
     routeOverlay,
     entrancesGeo,
+    mapPinGeo,
     showTracks,
-    showTrains,
+    showAllTrains,
     showStations,
     hasActiveRoute: Boolean(selectedRoute),
     activeLineFilter,
@@ -280,12 +357,14 @@ export function SubwayMap() {
 
     ensureSource('aot-tracks', cur.filteredShapes as unknown as FeatureCollection);
     ensureSource('aot-stations', cur.stationsGeo);
-    ensureSource('aot-trains', cur.trainsGeo);
     ensureSource('aot-entrances', cur.entrancesGeo);
+    ensureSource('aot-alt-legs', cur.routeOverlay.altLegs);
     ensureSource('aot-route-walks', cur.routeOverlay.walks);
     ensureSource('aot-route-legs', cur.routeOverlay.legs);
     ensureSource('aot-route-stops', cur.routeOverlay.stops);
     ensureSource('aot-route-endpoints', cur.routeOverlay.endpoints);
+    ensureSource('aot-trains', cur.trainsGeo);
+    ensureSource('aot-map-pin', cur.mapPinGeo);
 
     if (!map.getLayer('aot-tracks-line')) {
       map.addLayer({
@@ -299,8 +378,8 @@ export function SubwayMap() {
         },
         paint: {
           'line-color': ['get', 'color'],
-          'line-width': ['interpolate', ['linear'], ['zoom'], 10, 1.4, 13, 2.4, 16, 4],
-          'line-opacity': cur.hasActiveRoute ? 0.14 : cur.activeLineFilter ? 0.85 : isDark ? 0.52 : 0.45,
+          'line-width': ['interpolate', ['linear'], ['zoom'], 10, 1.5, 13, 2.5, 16, 4.2],
+          'line-opacity': cur.hasActiveRoute ? 0.14 : cur.activeLineFilter ? 0.88 : isDark ? 0.55 : 0.48,
         },
       });
     }
@@ -312,7 +391,7 @@ export function SubwayMap() {
         source: 'aot-stations',
         layout: { visibility: cur.showStations ? 'visible' : 'none' },
         paint: {
-          'circle-radius': ['interpolate', ['linear'], ['zoom'], 10.5, 2.2, 13, 4.2, 16, 6.5],
+          'circle-radius': ['interpolate', ['linear'], ['zoom'], 10.5, 2.0, 13, 4.0, 16, 6.4],
           'circle-color': isDark ? '#18191f' : '#ffffff',
           'circle-stroke-width': ['case', ['>=', ['get', 'accessible'], 1], 2, 1.2],
           'circle-stroke-color': [
@@ -321,23 +400,7 @@ export function SubwayMap() {
             '#10b981',
             isDark ? '#a1a1aa' : '#3f3f46',
           ],
-          'circle-opacity': cur.hasActiveRoute ? 0.35 : 0.92,
-        },
-      });
-    }
-
-    if (!map.getLayer('aot-trains-circle')) {
-      map.addLayer({
-        id: 'aot-trains-circle',
-        type: 'circle',
-        source: 'aot-trains',
-        layout: { visibility: cur.showTrains ? 'visible' : 'none' },
-        paint: {
-          'circle-radius': ['interpolate', ['linear'], ['zoom'], 10.5, 4.5, 13, 7, 16, 9.5],
-          'circle-color': ['get', 'color'],
-          'circle-stroke-color': isDark ? '#09090b' : '#ffffff',
-          'circle-stroke-width': 1.5,
-          'circle-opacity': cur.hasActiveRoute ? 0.25 : 0.95,
+          'circle-opacity': cur.hasActiveRoute ? 0.32 : 0.88,
         },
       });
     }
@@ -352,6 +415,22 @@ export function SubwayMap() {
           'circle-color': ['case', ['==', ['get', 'accessible'], 1], '#10b981', '#52525b'],
           'circle-stroke-color': '#ffffff',
           'circle-stroke-width': 2,
+        },
+      });
+    }
+
+    // Clickable alternative candidate corridors (muted underneath active route)
+    if (!map.getLayer('aot-alt-legs-line')) {
+      map.addLayer({
+        id: 'aot-alt-legs-line',
+        type: 'line',
+        source: 'aot-alt-legs',
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': ['get', 'color'],
+          'line-width': 4.5,
+          'line-opacity': isDark ? 0.42 : 0.34,
+          'line-dasharray': [2.2, 1.4],
         },
       });
     }
@@ -379,8 +458,8 @@ export function SubwayMap() {
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: {
           'line-color': isDark ? '#09090b' : '#ffffff',
-          'line-width': 9,
-          'line-opacity': 0.92,
+          'line-width': 9.5,
+          'line-opacity': 0.94,
         },
       });
     }
@@ -393,7 +472,7 @@ export function SubwayMap() {
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: {
           'line-color': ['get', 'color'],
-          'line-width': 5.2,
+          'line-width': 5.4,
           'line-opacity': 1,
         },
       });
@@ -426,9 +505,49 @@ export function SubwayMap() {
         },
       });
     }
+
+    // Route-scoped or system-wide live train markers rendered crisp on top
+    if (!map.getLayer('aot-trains-circle')) {
+      map.addLayer({
+        id: 'aot-trains-circle',
+        type: 'circle',
+        source: 'aot-trains',
+        paint: {
+          'circle-radius': [
+            'interpolate',
+            ['linear'],
+            ['zoom'],
+            10.5,
+            ['case', ['==', ['get', 'focused'], 1], 7.0, 4.5],
+            13,
+            ['case', ['==', ['get', 'focused'], 1], 8.2, 6.8],
+            16,
+            ['case', ['==', ['get', 'focused'], 1], 10.0, 9.2],
+          ],
+          'circle-color': ['get', 'color'],
+          'circle-stroke-color': isDark ? '#09090b' : '#ffffff',
+          'circle-stroke-width': ['case', ['==', ['get', 'focused'], 1], 2.6, 1.5],
+          'circle-opacity': 0.96,
+        },
+      });
+    }
+
+    if (!map.getLayer('aot-map-pin-circle')) {
+      map.addLayer({
+        id: 'aot-map-pin-circle',
+        type: 'circle',
+        source: 'aot-map-pin',
+        paint: {
+          'circle-radius': 8,
+          'circle-color': isDark ? '#fafafa' : '#09090b',
+          'circle-stroke-color': isDark ? '#09090b' : '#ffffff',
+          'circle-stroke-width': 3,
+        },
+      });
+    }
   }
 
-  // Mount MapLibre GL instance once
+  // Mount MapLibre GL once
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
 
@@ -450,7 +569,12 @@ export function SubwayMap() {
       installLayers(map);
     });
 
-    const interactiveLayers = ['aot-route-stops-circle', 'aot-stations-circle', 'aot-trains-circle'];
+    const interactiveLayers = [
+      'aot-route-stops-circle',
+      'aot-stations-circle',
+      'aot-trains-circle',
+      'aot-alt-legs-line',
+    ];
     const queryHit = (pt: maplibregl.Point) => {
       const present = interactiveLayers.filter((id) => Boolean(map.getLayer(id)));
       if (present.length === 0) return [];
@@ -466,8 +590,8 @@ export function SubwayMap() {
 
     map.on('click', (e) => {
       const hits = queryHit(e.point);
-      if (hits.length === 0) return;
 
+      // 1. Station or route stop click -> open Station Countdown Drawer
       const stationHit =
         hits.find((f) => f.layer.id === 'aot-route-stops-circle') ??
         hits.find((f) => f.layer.id === 'aot-stations-circle');
@@ -476,6 +600,7 @@ export function SubwayMap() {
         return;
       }
 
+      // 2. Live train click -> crisp train status popup
       const trainHit = hits.find((f) => f.layer.id === 'aot-trains-circle');
       if (trainHit && trainHit.geometry.type === 'Point') {
         const p = trainHit.properties ?? {};
@@ -507,10 +632,28 @@ export function SubwayMap() {
           .setLngLat(coords)
           .setDOMContent(wrap)
           .addTo(map);
+        return;
+      }
+
+      // 3. Alternative corridor click -> switch active route right on the map!
+      const altHit = hits.find((f) => f.layer.id === 'aot-alt-legs-line');
+      if (altHit && altHit.properties?.route_idx !== undefined) {
+        selectRoute(Number(altHit.properties.route_idx), false);
+        return;
+      }
+
+      // 4. Empty NYC map click -> drop instant pin with reverse-geocoded "From here" / "To here"
+      const lat = Number(e.lngLat.lat.toFixed(5));
+      const lon = Number(e.lngLat.lng.toFixed(5));
+      if (lat >= 40.47 && lat <= 40.95 && lon >= -74.3 && lon <= -73.68) {
+        setMapPin({ lat, lon, label: `${lat.toFixed(4)}, ${lon.toFixed(4)}`, loading: true });
+        void api
+          .reverseGeocode(lat, lon)
+          .then((rev) => setMapPin({ lat, lon, label: rev.display_name, loading: false }))
+          .catch(() => setMapPin({ lat, lon, label: `${lat.toFixed(4)}, ${lon.toFixed(4)}`, loading: false }));
       }
     });
 
-    // rAF-throttled hover cursor check avoids 120Hz queryRenderedFeatures calls
     let rafId = 0;
     let pendingPt: maplibregl.Point | null = null;
     map.on('mousemove', (e) => {
@@ -533,16 +676,16 @@ export function SubwayMap() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Switch OpenFreeMap vector style cleanly on theme toggle
+  // Switch vector style cleanly on theme toggle (diff: false guarantees full dark/light swap + style.load)
   useEffect(() => {
     const map = mapRef.current;
     if (!map || lastStyleThemeRef.current === theme) return;
     lastStyleThemeRef.current = theme;
     styleLoadedRef.current = false;
-    map.setStyle(MAP_STYLES[theme]);
+    map.setStyle(MAP_STYLES[theme], { diff: false });
   }, [theme]);
 
-  // Granular per-source sync effects — each dataset updates WebGL independently
+  // Granular per-source sync effects
   useEffect(() => {
     setSourceData(mapRef.current, styleLoadedRef.current, 'aot-tracks', filteredShapes as unknown as FeatureCollection);
   }, [filteredShapes]);
@@ -560,8 +703,13 @@ export function SubwayMap() {
   }, [entrancesGeo]);
 
   useEffect(() => {
+    setSourceData(mapRef.current, styleLoadedRef.current, 'aot-map-pin', mapPinGeo);
+  }, [mapPinGeo]);
+
+  useEffect(() => {
     const map = mapRef.current;
     const loaded = styleLoadedRef.current;
+    setSourceData(map, loaded, 'aot-alt-legs', routeOverlay.altLegs);
     setSourceData(map, loaded, 'aot-route-walks', routeOverlay.walks);
     setSourceData(map, loaded, 'aot-route-legs', routeOverlay.legs);
     setSourceData(map, loaded, 'aot-route-stops', routeOverlay.stops);
@@ -578,18 +726,14 @@ export function SubwayMap() {
       map.setPaintProperty(
         'aot-tracks-line',
         'line-opacity',
-        hasRoute ? 0.14 : activeLineFilter ? 0.85 : theme === 'dark' ? 0.52 : 0.45
+        hasRoute ? 0.14 : activeLineFilter ? 0.88 : theme === 'dark' ? 0.55 : 0.48
       );
     }
     if (map.getLayer('aot-stations-circle')) {
       map.setLayoutProperty('aot-stations-circle', 'visibility', showStations ? 'visible' : 'none');
-      map.setPaintProperty('aot-stations-circle', 'circle-opacity', hasRoute ? 0.35 : 0.92);
+      map.setPaintProperty('aot-stations-circle', 'circle-opacity', hasRoute ? 0.32 : 0.88);
     }
-    if (map.getLayer('aot-trains-circle')) {
-      map.setLayoutProperty('aot-trains-circle', 'visibility', showTrains ? 'visible' : 'none');
-      map.setPaintProperty('aot-trains-circle', 'circle-opacity', hasRoute ? 0.25 : 0.95);
-    }
-  }, [showTracks, showTrains, showStations, selectedRoute, activeLineFilter, theme]);
+  }, [showTracks, showStations, selectedRoute, activeLineFilter, theme]);
 
   // GPU-only route leg hover highlight (zero GeoJSON serialization!)
   useEffect(() => {
@@ -606,7 +750,7 @@ export function SubwayMap() {
       map.setPaintProperty(
         'aot-route-legs-casing',
         'line-opacity',
-        hoveredLegIndex === null ? 0.92 : ['case', ['==', ['get', 'leg_idx'], hoveredLegIndex], 0.95, 0.24]
+        hoveredLegIndex === null ? 0.94 : ['case', ['==', ['get', 'leg_idx'], hoveredLegIndex], 0.96, 0.24]
       );
     }
   }, [hoveredLegIndex]);
@@ -628,7 +772,7 @@ export function SubwayMap() {
     map.fitBounds(bounds, { padding: getRailPadding(), duration: 650, maxZoom: 15.5 });
   }, [selectedRoute, planResponse]);
 
-  // Smooth flyTo when selecting a station on the map or search
+  // Smooth flyTo when selecting a station
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !stationDetail) return;

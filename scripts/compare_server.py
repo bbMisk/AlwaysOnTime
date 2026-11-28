@@ -350,7 +350,7 @@ COMPARE_HTML = f"""<!doctype html>
         <button class="mode active" data-mode="split">50 / 50 Split</button>
         <button class="mode" data-mode="mobile">Mobile 390px</button>
         <button class="mode" data-mode="v2">Previous Only</button>
-        <button class="mode" data-mode="v3">New v3 Only</button>
+        <button class="mode" data-mode="v3">New v4 Only</button>
       </div>
       <button class="action" id="reload-btn">Reload Both</button>
     </div>
@@ -377,8 +377,8 @@ COMPARE_HTML = f"""<!doctype html>
       <div class="pane-head">
         <div class="pane-title">
           <span class="dot" id="dot-v3"></span>
-          <span class="tag-new">New v3 Refactor</span>
-          <span>FastAPI + React 19 + TypeScript + MapLibre GL (branch: main)</span>
+          <span class="tag-new">New v4 UX</span>
+          <span>FastAPI + React 19 + MapLibre Decision UX (branch: main)</span>
         </div>
         <a class="pane-link" href="http://127.0.0.1:{V3_PORT}/" target="_blank" rel="noopener">:{V3_PORT} &nearr;</a>
       </div>

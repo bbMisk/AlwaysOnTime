@@ -2,6 +2,8 @@
 
 import type {
   AccessibilitySummary,
+  CommuteCreateRequest,
+  CommuteLiveSummary,
   FavoriteItem,
   FavoritesAlertsResponse,
   LiveTrain,
@@ -9,6 +11,7 @@ import type {
   NetworkStatusSummary,
   RoutePlanRequest,
   RoutePlanResponse,
+  SavedCommute,
   ServiceAlert,
   Station,
   StationBoard,
@@ -102,4 +105,19 @@ export const api = {
     }),
 
   getFavoriteAlerts: () => requestJson<FavoritesAlertsResponse>('/api/v1/favorites/alerts'),
+
+  getCommutes: () => requestJson<SavedCommute[]>('/api/v1/commutes'),
+
+  getLiveCommutes: () => requestJson<CommuteLiveSummary[]>('/api/v1/commutes/live'),
+
+  createCommute: (payload: CommuteCreateRequest) =>
+    requestJson<SavedCommute>('/api/v1/commutes', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteCommute: (commuteId: number) =>
+    requestJson<{ success: boolean }>(`/api/v1/commutes/${commuteId}`, {
+      method: 'DELETE',
+    }),
 };

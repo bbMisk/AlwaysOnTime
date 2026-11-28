@@ -67,7 +67,29 @@ def test_route_plan_leave_now_and_arrive_by(client: TestClient) -> None:
     first = plan["routes"][0]
     assert first["leave_by"]["target_arrival_time"] == "9:00 AM"
     assert first["leave_by"]["backup_meets_target"] is True
+    assert first["leave_by"]["leave_by_epoch"] is not None
+    assert first["leave_by"]["target_arrival_epoch"] is not None
+    assert first["leave_by"]["backup_arrival_epoch"] <= first["leave_by"]["target_arrival_epoch"]
     assert len(first["segments"][0]["geometry"]) >= 2
+
+    # Tight profile produces a later leave time than zero_risk for the same target
+    resp_tight = client.post(
+        "/api/v1/routes/plan",
+        json={
+            "origin": "NYU Tandon",
+            "origin_lat": 40.6942,
+            "origin_lon": -73.9866,
+            "destination": "Columbia University",
+            "dest_lat": 40.8075,
+            "dest_lon": -73.9626,
+            "mode": "arrive_by",
+            "arrive_by": "09:00",
+            "buffer_profile": "tight",
+        },
+    )
+    assert resp_tight.status_code == 200
+    tight_first = resp_tight.json()["routes"][0]
+    assert tight_first["leave_by"]["buffer_applied_min"] < first["leave_by"]["buffer_applied_min"]
 
 
 def test_auth_rejects_forged_tokens_and_isolates_guest_favorites(test_settings: Settings) -> None:
@@ -154,3 +176,40 @@ def test_route_plan_strict_validation_and_error_paths(client: TestClient) -> Non
     )
     assert r_far.status_code == 400
     assert "detail" in r_far.json()
+
+
+def test_saved_commutes_crud_isolation_and_live_preview(test_settings: Settings) -> None:
+    app = create_app(test_settings)
+    with TestClient(app) as c1, TestClient(app) as c2:
+        created = c1.post(
+            "/api/v1/commutes",
+            json={
+                "name": "Morning Class",
+                "origin_label": "NYU Tandon",
+                "origin_lat": 40.6942,
+                "origin_lon": -73.9866,
+                "dest_label": "Columbia University",
+                "dest_lat": 40.8075,
+                "dest_lon": -73.9626,
+                "mode": "arrive_by",
+                "arrive_by": "09:00",
+                "buffer_profile": "zero_risk",
+            },
+        )
+        assert created.status_code == 201
+        cid = created.json()["id"]
+
+        assert len(c1.get("/api/v1/commutes").json()) == 1
+        assert len(c2.get("/api/v1/commutes").json()) == 0
+        assert c2.delete(f"/api/v1/commutes/{cid}").status_code == 404
+
+        live = c1.get("/api/v1/commutes/live")
+        assert live.status_code == 200
+        previews = live.json()
+        assert len(previews) == 1
+        assert previews[0]["commute"]["name"] == "Morning Class"
+        assert previews[0]["leave_by_time"] != "—"
+        assert previews[0]["total_min"] > 0
+
+        assert c1.delete(f"/api/v1/commutes/{cid}").status_code == 200
+        assert c1.get("/api/v1/commutes").json() == []

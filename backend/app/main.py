@@ -12,7 +12,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.api import auth, favorites, health, network, routes, stations
+from app.api import auth, commutes, favorites, health, network, routes, stations
 from app.config import Settings
 from app.container import AppContainer
 
@@ -77,6 +77,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(network.router)
     app.include_router(stations.router)
     app.include_router(favorites.router)
+    app.include_router(commutes.router)
     app.include_router(auth.router)
 
     # Serve compiled React SPA if `frontend/dist` exists

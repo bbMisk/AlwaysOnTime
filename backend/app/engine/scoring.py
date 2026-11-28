@@ -148,7 +148,7 @@ def select_catchable_trains(
 def compute_leave_by_plan(
     *,
     mode: Literal["leave_now", "arrive_by"],
-    buffer_profile: Literal["standard", "zero_risk"],
+    buffer_profile: Literal["tight", "standard", "zero_risk"],
     arrive_by: str | None,
     now_nyc: datetime,
     origin_walk_min: int,
@@ -158,7 +158,7 @@ def compute_leave_by_plan(
     trains: list[Arrival],
     headway: HeadwayStats,
 ) -> LeaveByPlan:
-    """Solve exact leave-by time, arrival ETA, and missed-train backup ETA."""
+    """Solve exact leave-by time, arrival ETA, missed-train backup ETA, and exact epochs."""
     total_min = origin_walk_min + wait_min + subway_min + dest_walk_min
     backup_extra_min = (
         max(3, trains[1].minutes_away - trains[0].minutes_away)
@@ -171,17 +171,24 @@ def compute_leave_by_plan(
         if target_dt is not None:
             core_trip_min = origin_walk_min + subway_min + dest_walk_min
             typical_wait = max(3, int(round(headway.avg_gap_min / 2.0)))
-            extra_cushion = int(round(headway.avg_gap_min)) + 4 if buffer_profile == "zero_risk" else 4
+            if buffer_profile == "zero_risk":
+                extra_cushion = int(round(headway.avg_gap_min)) + 4
+            elif buffer_profile == "tight":
+                extra_cushion = 1
+            else:
+                extra_cushion = 5
             planned_budget_min = core_trip_min + typical_wait + extra_cushion
             leave_dt = target_dt - timedelta(minutes=planned_budget_min)
 
             if leave_dt < now_nyc:
                 leave_dt = now_nyc
                 est_arr_dt = now_nyc + timedelta(minutes=total_min)
-                backup_arr_dt = est_arr_dt + timedelta(minutes=backup_extra_min)
+                slip_min = backup_extra_min
+                backup_arr_dt = est_arr_dt + timedelta(minutes=slip_min)
             else:
                 est_arr_dt = leave_dt + timedelta(minutes=core_trip_min + typical_wait)
-                backup_arr_dt = est_arr_dt + timedelta(minutes=int(round(headway.avg_gap_min)))
+                slip_min = max(3, int(round(headway.avg_gap_min)))
+                backup_arr_dt = est_arr_dt + timedelta(minutes=slip_min)
 
             early_margin = int(round((target_dt - est_arr_dt).total_seconds() / 60.0))
             return LeaveByPlan(
@@ -195,20 +202,21 @@ def compute_leave_by_plan(
                 early_margin_min=early_margin,
                 backup_meets_target=backup_arr_dt <= target_dt,
                 buffer_applied_min=extra_cushion,
+                missed_train_slip_min=slip_min,
+                leave_by_epoch=int(leave_dt.timestamp()),
+                estimated_arrival_epoch=int(est_arr_dt.timestamp()),
+                backup_arrival_epoch=int(backup_arr_dt.timestamp()),
+                target_arrival_epoch=int(target_dt.timestamp()),
             )
 
     # Default: Leave Now mode
     est_arr_dt = now_nyc + timedelta(minutes=total_min)
     backup_arr_dt = est_arr_dt + timedelta(minutes=backup_extra_min)
-    # If the live train is still far away, tell the user the latest comfortable time to walk out
     ideal_leave_offset = (
         max(0, (trains[0].minutes_away - origin_walk_min - 2)) if trains and not trains[0].estimated else 0
     )
-    leave_str = (
-        "Now"
-        if ideal_leave_offset <= 1
-        else format_clock_nyc(now_nyc + timedelta(minutes=ideal_leave_offset))
-    )
+    leave_dt = now_nyc + timedelta(minutes=ideal_leave_offset)
+    leave_str = "Now" if ideal_leave_offset <= 1 else format_clock_nyc(leave_dt)
 
     return LeaveByPlan(
         mode="leave_now",
@@ -216,6 +224,10 @@ def compute_leave_by_plan(
         estimated_arrival_time=format_clock_nyc(est_arr_dt),
         backup_arrival_time=format_clock_nyc(backup_arr_dt),
         buffer_applied_min=2,
+        missed_train_slip_min=backup_extra_min,
+        leave_by_epoch=int(leave_dt.timestamp()),
+        estimated_arrival_epoch=int(est_arr_dt.timestamp()),
+        backup_arrival_epoch=int(backup_arr_dt.timestamp()),
     )
 
 

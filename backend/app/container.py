@@ -15,6 +15,7 @@ from app.infrastructure.mta_static import (
     load_seed_snapshot,
     save_seed_snapshot,
 )
+from app.services.commutes import CommuteService
 from app.services.favorites import FavoritesService
 from app.services.network import NetworkService
 from app.services.planner import PlannerService
@@ -51,6 +52,7 @@ class AppContainer:
         self.network = NetworkService(self.graph, self.mta)
         self.stations = StationService(self.graph, self.mta)
         self.favorites = FavoritesService(self.repo, self.mta)
+        self.commutes = CommuteService(self.repo, self.planner)
 
     def _ensure_seeded(self) -> None:
         if self.repo.is_seeded():

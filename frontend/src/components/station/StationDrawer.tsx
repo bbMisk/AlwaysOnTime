@@ -71,7 +71,7 @@ function DirectionList({
 }
 
 export function StationDrawer({ stationId }: { stationId: number }) {
-  const { locale, openStation, setActiveTab, setOrigin, setDestination } = useAppStore();
+  const { locale, openStation, setOrigin, setDestination, setFormExpanded } = useAppStore();
   const { toggleStation } = useFavoriteActions();
 
   const { data, isLoading, isFetching, refetch } = useQuery({
@@ -166,7 +166,8 @@ export function StationDrawer({ stationId }: { stationId: number }) {
             type="button"
             onClick={() => {
               setOrigin({ label: station.name, lat: station.latitude, lon: station.longitude });
-              setActiveTab('plan');
+              setFormExpanded(true);
+              openStation(null);
             }}
             className="py-1.5 px-3 rounded-lg text-[12px] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer hover:bg-[var(--surface-hover)]"
             style={{ background: 'var(--surface-muted)', border: '1px solid var(--line)' }}
@@ -178,7 +179,8 @@ export function StationDrawer({ stationId }: { stationId: number }) {
             type="button"
             onClick={() => {
               setDestination({ label: station.name, lat: station.latitude, lon: station.longitude });
-              setActiveTab('plan');
+              setFormExpanded(true);
+              openStation(null);
             }}
             className="py-1.5 px-3 rounded-lg text-[12px] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer hover:bg-[var(--surface-hover)]"
             style={{ background: 'var(--surface-muted)', border: '1px solid var(--line)' }}

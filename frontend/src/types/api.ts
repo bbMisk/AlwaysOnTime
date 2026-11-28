@@ -174,6 +174,8 @@ export interface LocationSuggestion {
   accessible: boolean;
 }
 
+export type BufferProfile = 'tight' | 'standard' | 'zero_risk';
+
 export interface RoutePlanRequest {
   origin: string;
   destination: string;
@@ -184,7 +186,7 @@ export interface RoutePlanRequest {
   accessible_only: boolean;
   mode: 'leave_now' | 'arrive_by';
   arrive_by?: string;
-  buffer_profile: 'standard' | 'zero_risk';
+  buffer_profile: BufferProfile;
 }
 
 export interface RouteStop {
@@ -243,6 +245,11 @@ export interface LeaveByPlan {
   early_margin_min: number | null;
   backup_meets_target: boolean | null;
   buffer_applied_min: number;
+  missed_train_slip_min: number;
+  leave_by_epoch: number | null;
+  estimated_arrival_epoch: number | null;
+  backup_arrival_epoch: number | null;
+  target_arrival_epoch: number | null;
 }
 
 export interface RouteDelayNotice {
@@ -330,6 +337,49 @@ export interface FavoritesAlertsResponse {
   watched_lines: string[];
   alerts: ServiceAlert[];
   elevator_outages: MatchedElevatorOutage[];
+}
+
+export interface SavedCommute {
+  id: number;
+  name: string;
+  origin_label: string;
+  origin_lat: number;
+  origin_lon: number;
+  dest_label: string;
+  dest_lat: number;
+  dest_lon: number;
+  mode: 'leave_now' | 'arrive_by';
+  arrive_by: string;
+  buffer_profile: BufferProfile;
+  accessible_only: boolean;
+}
+
+export interface CommuteCreateRequest {
+  name: string;
+  origin_label: string;
+  origin_lat: number;
+  origin_lon: number;
+  dest_label: string;
+  dest_lat: number;
+  dest_lon: number;
+  mode: 'leave_now' | 'arrive_by';
+  arrive_by: string;
+  buffer_profile: BufferProfile;
+  accessible_only: boolean;
+}
+
+export interface CommuteLiveSummary {
+  commute: SavedCommute;
+  leave_by_time: string;
+  leave_by_epoch: number | null;
+  estimated_arrival_time: string;
+  backup_arrival_time: string | null;
+  backup_meets_target: boolean | null;
+  total_min: number | null;
+  reliability_score: number | null;
+  lines: string[];
+  status_tone: 'clear' | 'caution' | 'delayed' | 'unavailable';
+  headline: string;
 }
 
 export interface TrackShapesGeoJSON {

@@ -2,34 +2,59 @@ import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Accessibility, AlertTriangle, CheckCircle2, Loader2, X } from 'lucide-react';
 import { api } from '../../api/client';
+import { useFavoriteActions } from '../../hooks/useFavoriteActions';
 import { t } from '../../lib/i18n';
-import { getLineDisplayName, MTA_TRUNK_GROUPS } from '../../lib/mta';
+import { ALL_SUBWAY_LINES, getLineDisplayName, MTA_TRUNK_GROUPS } from '../../lib/mta';
 import { useAppStore } from '../../store/useAppStore';
 import { SubwayBullet } from '../common/SubwayBullet';
 
-export function LiveNetworkPanel() {
-  const { locale, activeLineFilter, toggleLineFilter } = useAppStore();
-  const [subTab, setSubTab] = useState<'alerts' | 'elevators'>('alerts');
+/** Contextual NYC Subway System Status, Alerts, Elevators, and Watched Lines drawer. */
+export function SystemStatusDrawer() {
+  const { locale, activeLineFilter, toggleLineFilter, setStatusDrawerOpen } = useAppStore();
+  const { toggleLine } = useFavoriteActions();
+  const [subTab, setSubTab] = useState<'alerts' | 'elevators' | 'watched'>('alerts');
 
   const { data: status, isLoading: loadingStatus } = useQuery({
     queryKey: ['network-status'],
     queryFn: api.getNetworkStatus,
-    refetchInterval: 45000,
+    refetchInterval: 45_000,
   });
 
   const { data: alerts = [], isLoading: loadingAlerts } = useQuery({
     queryKey: ['network-alerts', activeLineFilter],
     queryFn: () => api.getAlerts(activeLineFilter),
-    refetchInterval: 60000,
+    refetchInterval: 60_000,
   });
 
   const { data: acc } = useQuery({
     queryKey: ['network-accessibility'],
     queryFn: api.getAccessibility,
-    refetchInterval: 120000,
+    refetchInterval: 120_000,
+  });
+
+  const { data: favorites = [] } = useQuery({
+    queryKey: ['favorites'],
+    queryFn: api.getFavorites,
+  });
+
+  const { data: favAlerts } = useQuery({
+    queryKey: ['favorites-alerts'],
+    queryFn: api.getFavoriteAlerts,
+    enabled: subTab === 'watched',
+    refetchInterval: 45_000,
   });
 
   const lineStatusMap = new Map((status?.lines ?? []).map((l) => [l.line, l]));
+
+  const watchedLineMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const fav of favorites) {
+      if (fav.route_id && fav.station_id === null) {
+        map.set(fav.route_id, fav.id);
+      }
+    }
+    return map;
+  }, [favorites]);
 
   const filteredOutages = useMemo(() => {
     const all = acc?.outages ?? [];
@@ -47,9 +72,22 @@ export function LiveNetworkPanel() {
 
   return (
     <div className="flex flex-col gap-3.5">
+      {/* Header */}
+      <div className="flex items-center justify-between gap-2 pb-2" style={{ borderBottom: '1px solid var(--line)' }}>
+        <span className="text-[13.5px] font-bold tracking-tight">{t(locale, 'systemStatus')}</span>
+        <button
+          type="button"
+          onClick={() => setStatusDrawerOpen(false)}
+          className="p-1 rounded-lg hover:bg-[var(--surface-hover)] text-[var(--ink-secondary)] cursor-pointer"
+          aria-label="Close system status"
+        >
+          <X className="w-4 h-4" />
+        </button>
+      </div>
+
       {/* Compact Network Health Strip */}
       {loadingStatus ? (
-        <div className="flex items-center justify-center py-6 text-[var(--ink-muted)]">
+        <div className="flex items-center justify-center py-5 text-[var(--ink-muted)]">
           <Loader2 className="w-4 h-4 animate-spin" />
         </div>
       ) : (
@@ -82,7 +120,7 @@ export function LiveNetworkPanel() {
         )
       )}
 
-      {/* Official MTA Trunk-Grouped Line Matrix */}
+      {/* Official MTA Trunk-Grouped Line Matrix (click isolates line on map & alerts) */}
       <div>
         <div className="flex items-center justify-between mb-2">
           <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
@@ -141,36 +179,37 @@ export function LiveNetworkPanel() {
         </div>
       </div>
 
-      {/* Sub-tabs: Alerts vs Elevators */}
+      {/* Sub-tabs: Alerts | Elevators | Watched */}
       <div
-        className="grid grid-cols-2 p-0.5 rounded-lg text-[12px] font-semibold"
+        className="grid grid-cols-3 p-0.5 rounded-lg text-[11.5px] font-semibold"
         style={{ background: 'var(--surface-muted)', border: '1px solid var(--line)' }}
       >
-        <button
-          type="button"
-          onClick={() => setSubTab('alerts')}
-          className="py-1.5 rounded-md cursor-pointer transition-colors"
-          style={{
-            background: subTab === 'alerts' ? 'var(--surface-solid)' : 'transparent',
-            color: subTab === 'alerts' ? 'var(--ink)' : 'var(--ink-muted)',
-          }}
-        >
-          {t(locale, 'alerts')} ({alerts.length})
-        </button>
-        <button
-          type="button"
-          onClick={() => setSubTab('elevators')}
-          className="py-1.5 rounded-md cursor-pointer transition-colors"
-          style={{
-            background: subTab === 'elevators' ? 'var(--surface-solid)' : 'transparent',
-            color: subTab === 'elevators' ? 'var(--ink)' : 'var(--ink-muted)',
-          }}
-        >
-          {t(locale, 'elevators')} ({activeLineFilter ? filteredOutages.length : acc?.active_elevator_outages ?? 0})
-        </button>
+        {(
+          [
+            { id: 'alerts', label: `${t(locale, 'alerts')} (${alerts.length})` },
+            {
+              id: 'elevators',
+              label: `${t(locale, 'elevators')} (${activeLineFilter ? filteredOutages.length : acc?.active_elevator_outages ?? 0})`,
+            },
+            { id: 'watched', label: `${t(locale, 'watchedLines')} (${watchedLineMap.size})` },
+          ] as const
+        ).map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => setSubTab(tab.id)}
+            className="py-1.5 px-1 rounded-md cursor-pointer transition-colors truncate"
+            style={{
+              background: subTab === tab.id ? 'var(--surface-solid)' : 'transparent',
+              color: subTab === tab.id ? 'var(--ink)' : 'var(--ink-muted)',
+            }}
+          >
+            {tab.label}
+          </button>
+        ))}
       </div>
 
-      {/* Feed Content */}
+      {/* Tab Body */}
       {subTab === 'alerts' ? (
         loadingAlerts ? (
           <div className="flex justify-center py-6 text-[var(--ink-muted)]">
@@ -224,7 +263,7 @@ export function LiveNetworkPanel() {
             ))}
           </div>
         )
-      ) : (
+      ) : subTab === 'elevators' ? (
         <div className="space-y-2.5">
           {acc && (
             <div
@@ -272,6 +311,64 @@ export function LiveNetworkPanel() {
                 </div>
               </div>
             ))
+          )}
+        </div>
+      ) : (
+        <div className="space-y-3">
+          <div className="flex flex-wrap gap-1.5">
+            {ALL_SUBWAY_LINES.map((line) => {
+              const watched = watchedLineMap.has(line);
+              return (
+                <button
+                  key={line}
+                  type="button"
+                  aria-pressed={watched}
+                  aria-label={`Watch ${getLineDisplayName(line)}`}
+                  onClick={() => toggleLine.mutate({ line, existingId: watchedLineMap.get(line) })}
+                  className="p-0.5 rounded-full transition-opacity cursor-pointer"
+                  style={{
+                    opacity: watched ? 1 : 0.35,
+                    outline: watched ? '2px solid var(--ink)' : 'none',
+                  }}
+                >
+                  <SubwayBullet line={line} size="sm" decorative />
+                </button>
+              );
+            })}
+          </div>
+
+          {favAlerts && favAlerts.has_favorites ? (
+            favAlerts.alerts.length === 0 ? (
+              <div
+                className="rounded-xl p-3 text-[12px] flex items-center gap-2"
+                style={{ background: 'var(--emerald-soft)', color: 'var(--emerald)' }}
+              >
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                <span className="font-medium">All clear on your watched lines &amp; pinned stations.</span>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {favAlerts.alerts.slice(0, 8).map((a) => (
+                  <div
+                    key={a.id}
+                    className="rounded-xl p-2.5 text-[11.5px]"
+                    style={{ background: 'var(--surface-muted)', border: '1px solid var(--line)' }}
+                  >
+                    <div className="flex items-center gap-1 mb-1">
+                      {a.lines.slice(0, 5).map((l) => (
+                        <SubwayBullet key={l} line={l} size="xs" />
+                      ))}
+                      <span className="ml-auto text-[10.5px] font-semibold text-[var(--amber)]">{a.alert_type}</span>
+                    </div>
+                    <p style={{ color: 'var(--ink)' }}>{a.header}</p>
+                  </div>
+                ))}
+              </div>
+            )
+          ) : (
+            <p className="text-[12px] text-[var(--ink-muted)]">
+              Tap subway lines above to monitor alerts for your daily corridors.
+            </p>
           )}
         </div>
       )}

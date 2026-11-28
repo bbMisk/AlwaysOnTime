@@ -17,7 +17,7 @@ from app.domain.transit import (
     TransferConnection,
     TransitDataset,
 )
-from app.domain.user import FavoriteItem
+from app.domain.user import CommuteCreateRequest, FavoriteItem, SavedCommute
 
 logger = logging.getLogger(__name__)
 SCHEMA_VERSION = "3"
@@ -128,6 +128,24 @@ class TransitRepository:
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 );
                 CREATE INDEX IF NOT EXISTS idx_favorites_user ON favorites(user_id);
+
+                CREATE TABLE IF NOT EXISTS saved_commutes (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    origin_label TEXT NOT NULL,
+                    origin_lat REAL NOT NULL,
+                    origin_lon REAL NOT NULL,
+                    dest_label TEXT NOT NULL,
+                    dest_lat REAL NOT NULL,
+                    dest_lon REAL NOT NULL,
+                    mode TEXT NOT NULL DEFAULT 'arrive_by',
+                    arrive_by TEXT NOT NULL DEFAULT '09:00',
+                    buffer_profile TEXT NOT NULL DEFAULT 'zero_risk',
+                    accessible_only INTEGER NOT NULL DEFAULT 0,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                );
+                CREATE INDEX IF NOT EXISTS idx_commutes_user ON saved_commutes(user_id);
                 """
             )
             conn.execute(
@@ -436,6 +454,94 @@ class TransitRepository:
             cur = conn.execute(
                 "DELETE FROM favorites WHERE id = ? AND user_id = ?",
                 (favorite_id, user_id),
+            )
+            conn.commit()
+            return cur.rowcount > 0
+
+    def list_commutes(self, user_id: str) -> list[SavedCommute]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT id, name, origin_label, origin_lat, origin_lon,
+                       dest_label, dest_lat, dest_lon, mode, arrive_by,
+                       buffer_profile, accessible_only
+                FROM saved_commutes
+                WHERE user_id = ?
+                ORDER BY created_at DESC, id DESC
+                """,
+                (user_id,),
+            ).fetchall()
+            return [
+                SavedCommute(
+                    id=int(r["id"]),
+                    name=str(r["name"]),
+                    origin_label=str(r["origin_label"]),
+                    origin_lat=float(r["origin_lat"]),
+                    origin_lon=float(r["origin_lon"]),
+                    dest_label=str(r["dest_label"]),
+                    dest_lat=float(r["dest_lat"]),
+                    dest_lon=float(r["dest_lon"]),
+                    mode="leave_now" if r["mode"] == "leave_now" else "arrive_by",
+                    arrive_by=str(r["arrive_by"] or "09:00"),
+                    buffer_profile=(
+                        "tight"
+                        if r["buffer_profile"] == "tight"
+                        else "standard"
+                        if r["buffer_profile"] == "standard"
+                        else "zero_risk"
+                    ),
+                    accessible_only=bool(r["accessible_only"]),
+                )
+                for r in rows
+            ]
+
+    def add_commute(self, user_id: str, payload: CommuteCreateRequest) -> SavedCommute:
+        with self._connect() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO saved_commutes (
+                    user_id, name, origin_label, origin_lat, origin_lon,
+                    dest_label, dest_lat, dest_lon, mode, arrive_by,
+                    buffer_profile, accessible_only
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    user_id,
+                    payload.name.strip(),
+                    payload.origin_label.strip(),
+                    payload.origin_lat,
+                    payload.origin_lon,
+                    payload.dest_label.strip(),
+                    payload.dest_lat,
+                    payload.dest_lon,
+                    payload.mode,
+                    payload.arrive_by,
+                    payload.buffer_profile,
+                    1 if payload.accessible_only else 0,
+                ),
+            )
+            conn.commit()
+            cid = int(cur.lastrowid or 0)
+        return SavedCommute(
+            id=cid,
+            name=payload.name.strip(),
+            origin_label=payload.origin_label.strip(),
+            origin_lat=payload.origin_lat,
+            origin_lon=payload.origin_lon,
+            dest_label=payload.dest_label.strip(),
+            dest_lat=payload.dest_lat,
+            dest_lon=payload.dest_lon,
+            mode=payload.mode,
+            arrive_by=payload.arrive_by,
+            buffer_profile=payload.buffer_profile,
+            accessible_only=payload.accessible_only,
+        )
+
+    def remove_commute(self, user_id: str, commute_id: int) -> bool:
+        with self._connect() as conn:
+            cur = conn.execute(
+                "DELETE FROM saved_commutes WHERE id = ? AND user_id = ?",
+                (commute_id, user_id),
             )
             conn.commit()
             return cur.rowcount > 0

@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field, model_validator
 from app.domain.realtime import Arrival, LineHealthStatus
 
 _HHMM_RE = re.compile(r"^([01]?\d|2[0-3]):[0-5]\d$")
+BufferProfile = Literal["tight", "standard", "zero_risk"]
 
 
 class GeoPoint(BaseModel):
@@ -41,7 +42,7 @@ class RoutePlanRequest(BaseModel):
     accessible_only: bool = False
     mode: Literal["leave_now", "arrive_by"] = "leave_now"
     arrive_by: str | None = Field(default=None, description="Target NYC local arrival time in HH:MM (24h)")
-    buffer_profile: Literal["standard", "zero_risk"] = "standard"
+    buffer_profile: BufferProfile = "standard"
 
     @model_validator(mode="after")
     def _validate_coordinates_and_time(self) -> RoutePlanRequest:
@@ -118,6 +119,11 @@ class LeaveByPlan(BaseModel):
     early_margin_min: int | None = None
     backup_meets_target: bool | None = None
     buffer_applied_min: int = 0
+    missed_train_slip_min: int = 0
+    leave_by_epoch: int | None = None
+    estimated_arrival_epoch: int | None = None
+    backup_arrival_epoch: int | None = None
+    target_arrival_epoch: int | None = None
 
 
 class RouteDelayNotice(BaseModel):

@@ -8,6 +8,7 @@ from typing import Literal
 
 from app.domain.realtime import ElevatorOutage, ServiceAlert
 from app.domain.routing import (
+    BufferProfile,
     DirectWalkHint,
     EndpointStationInfo,
     GeoPoint,
@@ -76,7 +77,7 @@ class PlannerService:
         accessible_only: bool,
         mode: Literal["leave_now", "arrive_by"],
         arrive_by: str | None,
-        buffer_profile: Literal["standard", "zero_risk"],
+        buffer_profile: BufferProfile,
         now_nyc: datetime,
         avoid_lines: set[str] | None = None,
     ) -> RouteOption:
