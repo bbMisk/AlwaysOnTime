@@ -1,0 +1,99 @@
+{% extends "base.html" %}
+{% block title %}{{ t('Live Dashboard') }} — {{ t('App Name') }}{% endblock %}
+
+{% block content %}
+<section class="section-hero" style="text-align:left;max-width:none;margin-bottom:1.25rem;">
+  <div class="flex flex-wrap justify-between items-center gap-2">
+    <div>
+      <h1>{{ t('Live Dashboard') }}</h1>
+      <p>{{ t('Dashboard Subtitle') }}</p>
+    </div>
+    <div class="badge badge-success" style="font-size:0.82rem;padding:0.4rem 0.85rem;">
+      <span class="live-dot"></span>
+      <span><strong id="live-train-count">—</strong> live trains tracked</span>
+    </div>
+  </div>
+</section>
+
+<!-- Per-Line Live Service Status -->
+<section class="card">
+  <div class="card-header">
+    <div>
+      <h2 class="card-title">{{ t('Service Status') }}</h2>
+      <div class="text-xs text-muted">Click any subway line to filter live alerts &amp; map markers</div>
+    </div>
+  </div>
+  <div id="status-panel" hx-get="/api/status" hx-trigger="load, every 45s" hx-swap="innerHTML">
+    <div class="empty-state"><span class="spinner"></span> {{ t('Loading status…') }}</div>
+  </div>
+</section>
+
+<!-- Live Map & Station Explorer -->
+<section class="card mt-3">
+  <div class="card-header">
+    <h2 class="card-title">{{ t('Live Map') }}</h2>
+    <span id="map-station-count" class="badge badge-neutral">Loading stations…</span>
+  </div>
+
+  <div class="map-toolbar">
+    <input type="search" id="map-station-search" class="input input-plain" style="max-width:260px;padding:0.45rem 0.75rem;font-size:0.86rem;" placeholder="Filter stations by name…">
+
+    <select id="map-line-filter" class="input input-plain" style="max-width:160px;padding:0.45rem 0.75rem;font-size:0.86rem;" aria-label="Filter by subway line">
+      <option value="">All Lines</option>
+      {% for line in all_lines %}
+      <option value="{{ line.id }}">{{ line.id }} Train</option>
+      {% endfor %}
+    </select>
+
+    <label class="toggle-label">
+      <input type="checkbox" id="map-ada-only">
+      <span>♿ ADA Stations Only</span>
+    </label>
+
+    <label class="toggle-label">
+      <input type="checkbox" id="show-trains-toggle" checked>
+      <span>🚇 Show Live Trains</span>
+    </label>
+  </div>
+
+  <div id="dashboard-map" class="map-box"></div>
+</section>
+
+<!-- Alerts, Favorites Alerts & Accessibility -->
+<div class="dashboard-grid">
+  <section class="card">
+    <div class="card-header">
+      <h2 class="card-title">{{ t('Service Alerts') }}</h2>
+      <button type="button" class="btn btn-outline btn-sm" onclick="window.dashboardFilterLine && window.dashboardFilterLine('')">Show All Lines</button>
+    </div>
+    <div id="alerts-panel" hx-get="/api/alerts" hx-trigger="load, every 60s" hx-swap="innerHTML">
+      <div class="empty-state"><span class="spinner"></span> {{ t('Loading alerts…') }}</div>
+    </div>
+  </section>
+
+  <div style="display:flex;flex-direction:column;gap:1.25rem;">
+    <section class="card">
+      <div class="card-header">
+        <h2 class="card-title">{{ t('My Favorites Alerts') }}</h2>
+        <a href="/favorites" class="text-xs" style="font-weight:700;">Manage →</a>
+      </div>
+      <div id="favorites-alerts-panel" hx-get="/api/favorites/alerts" hx-trigger="load, every 45s" hx-swap="innerHTML">
+        <div class="empty-state"><span class="spinner"></span> {{ t('Loading alerts…') }}</div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-header">
+        <h2 class="card-title">{{ t('Accessibility') }}</h2>
+      </div>
+      <div id="accessibility-panel" hx-get="/api/accessibility" hx-trigger="load, every 120s" hx-swap="innerHTML">
+        <div class="empty-state"><span class="spinner"></span> Loading elevator outages…</div>
+      </div>
+    </section>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/dashboard.js') }}"></script>
+{% endblock %}

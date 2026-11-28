@@ -1,21 +1,29 @@
-<div class="accessibility-stats">
-  <p><strong>{{ data.accessible_stations }}</strong> of <strong>{{ data.total_stations }}</strong> stations are accessible.</p>
+<div class="flex flex-wrap gap-2 mb-2">
+  <span class="badge badge-success">♿ {{ data.accessible_stations }} / {{ data.total_stations }} ADA Stations</span>
+  <span class="badge {{ 'badge-danger' if data.active_elevator_outages > 0 else 'badge-success' }}">
+    {{ data.active_elevator_outages }} Active Elevator {{ 'Outage' if data.active_elevator_outages == 1 else 'Outages' }}
+  </span>
+  <span class="badge badge-neutral">
+    {{ data.active_escalator_outages }} Escalator {{ 'Outage' if data.active_escalator_outages == 1 else 'Outages' }}
+  </span>
 </div>
-{% if data.stations %}
-  <div class="accessible-stations-list">
-    <h4>Accessible Stations:</h4>
-    <ul>
-      {% for station in data.stations %}
-        <li>
-          <strong>{{ station.name }}</strong>
-          {% if station.lines %}
-            <span class="station-lines">({{ station.lines }})</span>
-          {% endif %}
-        </li>
-      {% endfor %}
-    </ul>
-  </div>
-{% else %}
-  <p>No accessible station data available.</p>
-{% endif %}
 
+{% if data.outages %}
+<div class="alert-list" style="max-height:260px;">
+  {% for out in data.outages[:12] %}
+  <div class="alert-item alert-{{ 'error' if out.ada else 'warning' }}">
+    <div class="alert-item-header">
+      <strong>{{ out.station }}</strong>
+      {% for l in out.lines %}
+      <span class="mta-bullet mta-bullet-xs line-{{ l|lower }}">{{ l }}</span>
+      {% endfor %}
+      <span class="badge badge-neutral">{{ out.equipment }}</span>
+    </div>
+    <div class="text-xs text-muted">{{ out.serving }}</div>
+    <div class="text-xs text-muted mt-1">{{ out.reason }} · Est. return: {{ out.estimated_return }}</div>
+  </div>
+  {% endfor %}
+</div>
+{% else %}
+<p class="text-sm text-muted">No active elevator outages reported by the MTA.</p>
+{% endif %}

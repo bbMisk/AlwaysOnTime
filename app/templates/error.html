@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}{{ code }} — {{ t('App Name') }}{% endblock %}
+
+{% block content %}
+<section class="card empty-state" style="max-width:520px;margin:3rem auto;padding:2.5rem 1.5rem;">
+  <div style="font-size:2.5rem;font-weight:800;color:var(--primary);">{{ code }}</div>
+  <h1 class="card-title mt-1">{{ message }}</h1>
+  <p class="text-sm text-muted mt-1">The page you requested could not be displayed.</p>
+  <div class="mt-3 flex justify-center gap-2" style="justify-content:center;">
+    <a href="/" class="btn btn-primary">{{ t('Back to Home') }}</a>
+    <a href="/dashboard" class="btn btn-outline">{{ t('Live Status') }}</a>
+  </div>
+</section>
+{% endblock %}

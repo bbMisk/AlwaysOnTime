@@ -1,20 +1,34 @@
-{% if alerts %}
-  <div class="alerts-list">
-    {% for alert in alerts %}
-      <div class="alert-item alert-{{ alert.severity }}">
-        <div class="alert-header">
-          <strong>{{ alert.header }}</strong>
-          {% if alert.affected_lines %}
-            <span class="alert-lines">Lines: {{ alert.affected_lines }}</span>
-          {% endif %}
-        </div>
-        {% if alert.description %}
-          <div class="alert-description">{{ alert.description }}</div>
-        {% endif %}
-      </div>
-    {% endfor %}
+{% if not has_favorites %}
+<div class="empty-state" style="padding:1rem 0.5rem;">
+  <p class="text-sm">No saved stations or watched lines yet. <a href="/favorites" style="font-weight:600;">Add favorites</a> for personalized alerts.</p>
+</div>
+{% elif alerts or elevator_outages %}
+<div class="alert-list" style="max-height:280px;">
+  {% for out in elevator_outages %}
+  <div class="alert-item alert-error">
+    <div class="alert-item-header">
+      <span class="badge badge-danger">♿ Elevator Outage</span>
+      <a href="/station/{{ out.station_id }}" style="font-weight:700;">{{ out.matched_station }}</a>
+    </div>
+    <div class="text-xs text-muted">{{ out.serving }} ({{ out.reason }})</div>
   </div>
-{% else %}
-  <p class="no-alerts">No alerts for your favorite stations/routes. <a href="/favorites">Add favorites</a> to get personalized alerts.</p>
-{% endif %}
+  {% endfor %}
 
+  {% for alert in alerts %}
+  <div class="alert-item alert-{{ alert.severity }}">
+    <div class="alert-item-header">
+      {% for l in alert.matched_lines or alert.lines %}
+      <span class="mta-bullet mta-bullet-xs line-{{ l|lower }}">{{ l }}</span>
+      {% endfor %}
+      <span class="badge badge-{{ 'danger' if alert.severity == 'error' else 'warning' if alert.severity == 'warning' else 'info' }}">{{ alert.alert_type }}</span>
+    </div>
+    <div class="alert-item-body">{{ alert.header }}</div>
+  </div>
+  {% endfor %}
+</div>
+{% else %}
+<div class="empty-state" style="padding:1rem 0.5rem;">
+  <div style="color:var(--success);font-weight:700;">✓ All clear!</div>
+  <p class="text-sm mt-1">No active delays or elevator outages affecting your saved stations and lines.</p>
+</div>
+{% endif %}

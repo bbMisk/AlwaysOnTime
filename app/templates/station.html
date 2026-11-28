@@ -1,213 +1,166 @@
 {% extends "base.html" %}
+{% block title %}{{ station.name }} — {{ t('App Name') }}{% endblock %}
+
 {% block content %}
-  <section style="max-width: 800px; margin: 0 auto;">
-    <div style="display: flex; justify-content: space-between; align-items: start; margin-bottom: 24px; flex-wrap: wrap; gap: 12px;">
-      <div style="flex: 1;">
-        <h1 style="margin: 0 0 8px 0;">{{ station.name }}</h1>
-        {% if station.lines %}
-          <div style="display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px;">
-            {% for line in station.lines.split(',') %}
-              {% set line_clean = line.strip().lower().replace(' ', '-') %}
-              <span class="line-badge-small line-{{ line_clean }}" style="display: inline-block; padding: 6px 12px; border-radius: 6px; font-weight: 700; font-size: 16px; color: white; min-width: 40px; text-align: center;">
-                {{ line.strip() }}
-              </span>
-            {% endfor %}
-          </div>
-        {% endif %}
-      </div>
-      <div style="display: flex; gap: 8px; align-items: center;">
-        <a href="/" style="padding: 8px 12px; color: #64748b; text-decoration: none; font-size: 14px;">← Back</a>
-        <button id="favorite-btn" onclick="toggleFavorite({{ station.id }})" 
-                style="padding: 8px 16px; background: #64748b; color: white; border: none; border-radius: 6px; cursor: pointer; font-size: 14px; white-space: nowrap;">
-          <span id="favorite-text">⭐ {{ t('Add to Favorites') or 'Add to Favorites' }}</span>
-        </button>
-      </div>
-    </div>
-  </section>
-  
-  <section style="max-width: 800px; margin: 0 auto;">
-    <h2 style="margin-bottom: 16px; font-size: 20px;">{{ t('Next Arrivals') or 'Next Arrivals' }}</h2>
-    <div id="arrivals-panel"
-         hx-get="/api/station/{{ station.id }}/arrivals"
-         hx-trigger="load, every 30s"
-         hx-target="#arrivals-panel"
-         hx-swap="innerHTML">
-      <div style="text-align: center; padding: 40px;">
-        <div style="display: inline-block; width: 40px; height: 40px; border: 4px solid #e2e8f0; border-top-color: #3b82f6; border-radius: 50%; animation: spin 0.8s linear infinite;"></div>
-        <p style="margin-top: 16px; color: #64748b;">{{ t('Loading arrivals…') or 'Loading arrivals…' }}</p>
-      </div>
-    </div>
-  </section>
-  
-  <section style="max-width: 800px; margin: 0 auto; padding: 16px; background: #f8fafc; border-radius: 8px;">
-    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px;">
+<div class="container-narrow" style="margin:0 auto;">
+  <div class="mb-2">
+    <a href="/dashboard" class="text-sm" style="font-weight:600;">← {{ t('Live Status') }}</a>
+    <span class="text-muted text-sm"> · </span>
+    <a href="/" class="text-sm" style="font-weight:600;">{{ t('Route Planner') }}</a>
+  </div>
+
+  <!-- Station Header -->
+  <section class="card">
+    <div class="station-header-card">
       <div>
-        <div style="font-size: 12px; color: #64748b; margin-bottom: 4px; font-weight: 600; text-transform: uppercase;">{{ t('Lines') or 'Lines' }}</div>
-        <div style="font-size: 16px; font-weight: 600; color: #0f172a;">{{ station.lines or 'N/A' }}</div>
-      </div>
-      <div>
-        <div style="font-size: 12px; color: #64748b; margin-bottom: 4px; font-weight: 600; text-transform: uppercase;">{{ t('Accessible') or 'Accessible' }}</div>
-        <div style="font-size: 16px; font-weight: 600; color: #0f172a;">
-          {% if station.accessible %}
-            <span style="color: #10b981;">✓ {{ t('Yes') or 'Yes' }}</span>
+        <h1 style="font-size:1.75rem;font-weight:800;letter-spacing:-0.025em;">{{ station.name }}</h1>
+        <div class="text-sm text-muted mt-1">
+          {% if station.borough %}{{ station.borough }}{% endif %}
+          {% if station.branch_line %} · {{ station.branch_line }}{% endif %}
+          · GTFS ID <code style="font-family:var(--font-mono);">{{ station.gtfs_stop_id }}</code>
+        </div>
+        <div class="flex flex-wrap gap-1 mt-2">
+          {% for b in line_badges %}
+          <span class="mta-bullet" style="background:{{ b.color }};color:{{ b.text_color }};">{{ b.id }}</span>
+          {% endfor %}
+          {% if station.accessible == 1 %}
+          <span class="badge badge-success">♿ {{ t('Yes') }}</span>
+          {% elif station.accessible == 2 %}
+          <span class="badge badge-warning">♿ {{ t('Partial') }}</span>
           {% else %}
-            <span style="color: #64748b;">{{ t('No') or 'No' }}</span>
+          <span class="badge badge-neutral">{{ t('No') }}</span>
           {% endif %}
         </div>
+        {% if station.ada_notes %}
+        <div class="text-xs text-muted mt-1">ADA Note: {{ station.ada_notes }}</div>
+        {% endif %}
+      </div>
+
+      <div class="flex flex-wrap gap-2">
+        <button
+          id="favorite-btn"
+          type="button"
+          class="btn btn-outline btn-sm"
+          data-station-id="{{ station.id }}"
+          data-add-label="{{ t('Add to Favorites') }}"
+          data-saved-label="{{ t('In Favorites') }}"
+        >
+          <span id="favorite-btn-label">☆ {{ t('Add to Favorites') }}</span>
+        </button>
+        <a href="/?from={{ station.name|urlencode }}&from_lat={{ station.latitude }}&from_lon={{ station.longitude }}" class="btn btn-primary btn-sm">
+          {{ t('Plan From Here') }}
+        </a>
+        <a href="/?to={{ station.name|urlencode }}&to_lat={{ station.latitude }}&to_lon={{ station.longitude }}" class="btn btn-outline btn-sm">
+          {{ t('Plan To Here') }}
+        </a>
       </div>
     </div>
   </section>
 
-  <style>
-    @keyframes spin {
-      to { transform: rotate(360deg); }
-    }
-    
-    /* Error message styling */
-    .error-message {
-      position: fixed;
-      top: 80px;
-      left: 50%;
-      transform: translateX(-50%);
-      padding: 16px 20px;
-      background: #fef2f2;
-      border: 2px solid #ef4444;
-      border-radius: 8px;
-      color: #991b1b;
-      box-shadow: 0 4px 12px rgba(0,0,0,0.15);
-      z-index: 1000;
-      max-width: 90%;
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      animation: slideDown 0.3s ease-out;
-    }
-    @keyframes slideDown {
-      from {
-        opacity: 0;
-        transform: translateX(-50%) translateY(-20px);
-      }
-      to {
-        opacity: 1;
-        transform: translateX(-50%) translateY(0);
-      }
-    }
-    .error-message::before {
-      content: '⚠️';
-      font-size: 20px;
-    }
-    .error-message button {
-      margin-left: auto;
-      padding: 4px 12px;
-      background: #ef4444;
-      color: white;
-      border: none;
-      border-radius: 4px;
-      cursor: pointer;
-      font-size: 12px;
-    }
-  </style>
+  <!-- Live Station Departures -->
+  <section class="card mt-3">
+    <div class="card-header">
+      <div class="flex items-center gap-2">
+        <span class="live-dot"></span>
+        <h2 class="card-title">{{ t('Next Arrivals') }}</h2>
+      </div>
+      <button
+        type="button"
+        class="btn btn-outline btn-sm"
+        hx-get="/api/station/{{ station.id }}/arrivals"
+        hx-target="#arrivals-panel"
+        hx-swap="innerHTML"
+      >↻ Refresh</button>
+    </div>
 
-  <script>
-    // Error display function
-    function showError(message) {
-      // Remove any existing error messages
-      const existing = document.querySelector('.error-message');
-      if (existing) {
-        existing.remove();
-      }
-      
-      const errorDiv = document.createElement('div');
-      errorDiv.className = 'error-message';
-      errorDiv.innerHTML = `
-        <span>${message}</span>
-        <button onclick="this.parentElement.remove()">✕</button>
-      `;
-      document.body.appendChild(errorDiv);
-      
-      // Auto-hide after 5 seconds
-      setTimeout(() => {
-        errorDiv.style.transition = 'opacity 0.3s';
-        errorDiv.style.opacity = '0';
-        setTimeout(() => errorDiv.remove(), 300);
-      }, 5000);
-    }
-    // Check if station is already in favorites on page load
-    (function() {
-      fetch('/api/favorites')
-        .then(response => response.json())
-        .then(data => {
-          const stationId = {{ station.id }};
-          const isFavorite = data.favorites.some(f => f.station_id === stationId);
-          updateFavoriteButton(isFavorite);
-        })
-        .catch(error => console.error('Error checking favorites:', error));
-    })();
+    <div
+      id="arrivals-panel"
+      hx-get="/api/station/{{ station.id }}/arrivals"
+      hx-trigger="load, every 30s"
+      hx-swap="innerHTML"
+    >
+      <div class="empty-state"><span class="spinner"></span> {{ t('Loading arrivals…') }}</div>
+    </div>
+  </section>
 
-    function toggleFavorite(stationId) {
-      const btn = document.getElementById('favorite-btn');
-      const text = document.getElementById('favorite-text');
-      const isCurrentlyFavorite = text.textContent.includes('In Favorites');
+  <!-- Active Station Alerts & Elevator Outages -->
+  {% if elevator_outages or station_alerts %}
+  <section class="card mt-3">
+    <h2 class="card-title mb-2">Active Alerts &amp; Elevator Notices</h2>
+    <div class="alert-list">
+      {% for out in elevator_outages %}
+      <div class="alert-item alert-error">
+        <div class="alert-item-header">
+          <span class="badge badge-danger">♿ {{ out.equipment_type }} Outage ({{ out.equipment }})</span>
+          <span class="text-xs text-muted">{{ out.reason }}</span>
+        </div>
+        <div class="alert-item-body">{{ out.serving }}</div>
+        <div class="text-xs text-muted mt-1">Estimated return: {{ out.estimated_return }}</div>
+      </div>
+      {% endfor %}
 
-      if (isCurrentlyFavorite) {
-        // Remove from favorites
-        fetch('/api/favorites')
-          .then(response => response.json())
-          .then(data => {
-            const favorite = data.favorites.find(f => f.station_id === stationId);
-            if (favorite) {
-              return fetch(`/api/favorites/${favorite.id}`, { method: 'DELETE' });
-            }
-            throw new Error('Favorite not found');
-          })
-          .then(response => {
-            if (response.ok) {
-              updateFavoriteButton(false);
-            } else {
-              showError('Error removing from favorites. Please try again.');
-            }
-          })
-          .catch(error => {
-            console.error('Error removing favorite:', error);
-            showError('Error removing from favorites. Please try again.');
-          });
-      } else {
-        // Add to favorites
-        fetch('/api/favorites', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ station_id: stationId })
-        })
-        .then(response => {
-          if (response.ok) {
-            updateFavoriteButton(true);
-          } else {
-            return response.json().then(data => {
-              throw new Error(data.error || 'Error adding to favorites');
-            });
-          }
-        })
-        .catch(error => {
-          console.error('Error adding favorite:', error);
-          showError(error.message || 'Error adding to favorites. Please try again.');
-        });
-      }
-    }
+      {% for alert in station_alerts %}
+      <div class="alert-item alert-{{ alert.severity }}">
+        <div class="alert-item-header">
+          {% for l in alert.lines %}
+          <span class="mta-bullet mta-bullet-xs line-{{ l|lower }}">{{ l }}</span>
+          {% endfor %}
+          <span class="badge badge-{{ 'danger' if alert.severity == 'error' else 'warning' if alert.severity == 'warning' else 'info' }}">{{ alert.alert_type }}</span>
+        </div>
+        <div class="alert-item-body">{{ alert.header }}</div>
+      </div>
+      {% endfor %}
+    </div>
+  </section>
+  {% endif %}
 
-    function updateFavoriteButton(isFavorite) {
-      const text = document.getElementById('favorite-text');
-      const btn = document.getElementById('favorite-btn');
-      // Get translations from page (set by template)
-      const addText = '{{ t("Add to Favorites") or "Add to Favorites" }}';
-      const inText = '{{ t("In Favorites") or "In Favorites" }}';
-      if (isFavorite) {
-        text.textContent = '✓ ' + inText;
-        btn.style.background = '#10b981';
-      } else {
-        text.textContent = '⭐ ' + addText;
-        btn.style.background = '#64748b';
-      }
-    }
-  </script>
+  <!-- In-System Complex Transfers -->
+  {% if siblings %}
+  <section class="card mt-3">
+    <h2 class="card-title mb-2">In-System Transfer Platforms</h2>
+    <div class="flex flex-wrap gap-2">
+      {% for sib in siblings %}
+      <a href="/station/{{ sib.id }}" class="btn btn-outline btn-sm">
+        <span>{{ sib.name }}</span>
+        {% for l in (sib.lines or '').split(',') if l.strip() %}
+        <span class="mta-bullet mta-bullet-xs line-{{ l.strip()|lower }}">{{ l.strip() }}</span>
+        {% endfor %}
+      </a>
+      {% endfor %}
+    </div>
+  </section>
+  {% endif %}
+
+  <!-- Official Entrances & Mini Map -->
+  <section class="card mt-3">
+    <div class="card-header">
+      <h2 class="card-title">{{ t('Entrances') }} ({{ entrances|length }})</h2>
+    </div>
+    <div id="station-mini-map" class="map-box map-box-sm mb-2"></div>
+    {% if entrances %}
+    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:0.5rem;">
+      {% for ent in entrances %}
+      <div style="padding:0.55rem 0.75rem;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--bg-subtle);font-size:0.82rem;">
+        <strong>{% if ent.accessible %}♿ {% endif %}{{ ent.description }}</strong>
+        <div class="text-xs text-muted tabular">{{ "%.5f"|format(ent.latitude) }}, {{ "%.5f"|format(ent.longitude) }}</div>
+      </div>
+      {% endfor %}
+    </div>
+    {% else %}
+    <p class="text-sm text-muted">Entrance coordinates unavailable for this station.</p>
+    {% endif %}
+  </section>
+</div>
 {% endblock %}
 
+{% block scripts %}
+<script>
+  window.STATION_MAP_DATA = {
+    name: {{ station.name|tojson }},
+    lat: {{ station.latitude }},
+    lon: {{ station.longitude }},
+    entrances: {{ entrances|tojson }}
+  };
+</script>
+<script src="{{ url_for('static', filename='js/station.js') }}"></script>
+{% endblock %}

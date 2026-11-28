@@ -1,20 +1,34 @@
-{% if alerts %}
-  <div class="alerts-list">
-    {% for alert in alerts %}
-      <div class="alert-item alert-{{ alert.severity }}">
-        <div class="alert-header">
-          <strong>{{ alert.header }}</strong>
-          {% if alert.affected_lines %}
-            <span class="alert-lines">Lines: {{ alert.affected_lines }}</span>
-          {% endif %}
-        </div>
-        {% if alert.description %}
-          <div class="alert-description">{{ alert.description }}</div>
-        {% endif %}
-      </div>
-    {% endfor %}
-  </div>
-{% else %}
-  <p class="no-alerts">No active service alerts at this time.</p>
+{% if selected_line %}
+<div class="mb-2 text-xs text-muted">
+  Showing active alerts for line <strong>{{ selected_line }}</strong>
+</div>
 {% endif %}
 
+{% if alerts %}
+<div class="alert-list">
+  {% for alert in alerts %}
+  <article class="alert-item alert-{{ alert.severity }}">
+    <div class="alert-item-header">
+      {% for l in alert.lines %}
+      <span class="mta-bullet mta-bullet-xs line-{{ l|lower }}">{{ l }}</span>
+      {% endfor %}
+      <span class="badge badge-{{ 'danger' if alert.severity == 'error' else 'warning' if alert.severity == 'warning' else 'info' }}">
+        {{ alert.alert_type }}
+      </span>
+    </div>
+    <div class="alert-item-body">{{ alert.header }}</div>
+    {% if alert.description and alert.description != alert.header %}
+    <details class="mt-1">
+      <summary class="text-xs" style="cursor:pointer;color:var(--primary);font-weight:600;">More details</summary>
+      <div class="alert-item-desc">{{ alert.description }}</div>
+    </details>
+    {% endif %}
+  </article>
+  {% endfor %}
+</div>
+{% else %}
+<div class="empty-state" style="padding:1.25rem 0.5rem;">
+  <div style="font-size:1.5rem;">✓</div>
+  <div class="text-sm mt-1">{{ t('No active service alerts at this time.') }}</div>
+</div>
+{% endif %}

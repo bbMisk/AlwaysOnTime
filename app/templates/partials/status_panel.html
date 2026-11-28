@@ -1,31 +1,44 @@
-<div class="status-grid">
-  <div class="status-item">
-    <h3>Subway</h3>
-    <span class="status-badge status-{{ status.subway.status|lower|replace(' ', '-')|replace('_', '-') }}">
-      {{ status.subway.status }}
-    </span>
+<div class="dashboard-stats-bar" style="margin-bottom:1rem;">
+  <div class="stat-tile">
+    <div class="stat-tile-label">Good Service</div>
+    <div class="stat-tile-value status-good">{{ status.counts.good_service }}</div>
   </div>
-  <div class="status-item">
-    <h3>Bus</h3>
-    <span class="status-badge status-{{ status.bus.status|lower|replace(' ', '-')|replace('_', '-') }}">
-      {{ status.bus.status }}
-    </span>
+  <div class="stat-tile">
+    <div class="stat-tile-label">Delays</div>
+    <div class="stat-tile-value status-warning">{{ status.counts.delays }}</div>
   </div>
-  <div class="status-item">
-    <h3>LIRR</h3>
-    <span class="status-badge status-{{ status.lirr.status|lower|replace(' ', '-')|replace('_', '-') }}">
-      {{ status.lirr.status }}
-    </span>
+  <div class="stat-tile">
+    <div class="stat-tile-label">Service Change</div>
+    <div class="stat-tile-value status-warning">{{ status.counts.service_change }}</div>
   </div>
-  <div class="status-item">
-    <h3>Metro-North</h3>
-    <span class="status-badge status-{{ status.metro_north.status|lower|replace(' ', '-')|replace('_', '-') }}">
-      {{ status.metro_north.status }}
-    </span>
+  <div class="stat-tile">
+    <div class="stat-tile-label">Planned Work</div>
+    <div class="stat-tile-value status-info">{{ status.counts.planned_work }}</div>
+  </div>
+  <div class="stat-tile">
+    <div class="stat-tile-label">Part Suspended</div>
+    <div class="stat-tile-value status-error">{{ status.counts.suspended }}</div>
   </div>
 </div>
-<p class="status-updated">Last updated: <span id="status-time"></span></p>
-<script>
-  document.getElementById('status-time').textContent = new Date().toLocaleTimeString();
-</script>
 
+<div class="line-status-grid">
+  {% for item in status.lines %}
+  <button
+    type="button"
+    class="line-status-tile"
+    data-line="{{ item.line }}"
+    onclick="window.dashboardFilterLine && window.dashboardFilterLine('{{ item.line }}')"
+    title="{{ item.headline or item.status }}"
+  >
+    <span class="mta-bullet mta-bullet-sm" style="background:{{ item.color }};color:{{ item.text_color }};">{{ item.line }}</span>
+    <div style="min-width:0;">
+      <div class="line-status-text status-{{ item.severity }}">{{ item.status }}</div>
+      {% if item.alert_count > 0 %}
+      <div class="text-xs text-muted">{{ item.alert_count }} active {{ 'alert' if item.alert_count == 1 else 'alerts' }}</div>
+      {% endif %}
+    </div>
+  </button>
+  {% endfor %}
+</div>
+
+<div class="text-xs text-muted mt-2">Last checked: {{ status.updated_at }} (NYC time)</div>
