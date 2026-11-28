@@ -11,13 +11,11 @@ from app.domain.transit import Station
 from app.engine.graph import TransitGraph
 from app.engine.matcher import match_outages_for_station
 from app.engine.scoring import NYC_TZ, format_clock_nyc
-from app.infrastructure.database import TransitRepository
 from app.infrastructure.mta_realtime import MTARealtimeClient
 
 
 class StationService:
-    def __init__(self, repo: TransitRepository, graph: TransitGraph, mta: MTARealtimeClient) -> None:
-        self._repo = repo
+    def __init__(self, graph: TransitGraph, mta: MTARealtimeClient) -> None:
         self._graph = graph
         self._mta = mta
 
@@ -42,8 +40,8 @@ class StationService:
         if station is None:
             return None
 
-        entrances = self._repo.list_entrances(station_id)
-        siblings = self._repo.get_complex_siblings(station.complex_id, exclude_station_id=station_id)
+        entrances = self._graph.list_entrances(station_id)
+        siblings = self._graph.get_complex_siblings(station.complex_id, exclude_station_id=station_id)
         arrivals_task = self.get_departure_board(station_id)
         alerts_task = self._mta.fetch_alerts(include_upcoming=False)
         outages_task = self._mta.fetch_elevator_outages(include_upcoming=False)

@@ -1,11 +1,14 @@
-"""In-memory directed NYC Subway transit graph and GTFS shape geometry slicer."""
+"""In-memory directed NYC Subway transit graph, entrance index, and GTFS shape slicer."""
 
 from __future__ import annotations
 
+import gzip
+import hashlib
+import json
 from collections import defaultdict, deque
 from typing import Any
 
-from app.domain.transit import Station, TrackEdge, TrackShape, TransferConnection
+from app.domain.transit import Station, StationEntrance, TrackEdge, TrackShape, TransferConnection
 from app.engine.geo import (
     MANHATTAN_GRID_FACTOR,
     haversine_meters,
@@ -22,6 +25,7 @@ class TransitGraph:
         track_edges: list[TrackEdge],
         transfers: list[TransferConnection],
         track_shapes: list[TrackShape] | None = None,
+        entrances: list[StationEntrance] | None = None,
     ) -> None:
         self.stations: list[Station] = stations
         self.by_gtfs: dict[str, Station] = {s.gtfs_stop_id: s for s in stations}
@@ -47,10 +51,99 @@ class TransitGraph:
             ):
                 self.transfers[tr.from_stop_id].append((tr.to_stop_id, tr.min_transfer_time))
 
+        # In-memory station entrances & complex sibling indexes (zero SQLite on hot paths)
+        ent_map: dict[int, list[StationEntrance]] = defaultdict(list)
+        for ent in entrances or ():
+            ent_map[ent.station_id].append(ent)
+        self.entrances_by_station: dict[int, tuple[StationEntrance, ...]] = {
+            sid: tuple(items) for sid, items in ent_map.items()
+        }
+
+        complex_map: dict[str, list[Station]] = defaultdict(list)
+        for st in stations:
+            if st.complex_id:
+                complex_map[st.complex_id].append(st)
+        self.siblings_by_complex: dict[str, tuple[Station, ...]] = {
+            cid: tuple(items) for cid, items in complex_map.items()
+        }
+
+        # Precompute accessibility summary counts once (immutable static data)
+        self.fully_accessible_count: int = sum(1 for s in stations if s.accessible == 1)
+        self.partially_accessible_count: int = sum(1 for s in stations if s.accessible == 2)
+
         self.track_shapes: list[TrackShape] = track_shapes or []
         self._shapes_by_line: dict[str, list[TrackShape]] = defaultdict(list)
         for shp in self.track_shapes:
             self._shapes_by_line[shp.line_id].append(shp)
+
+        self._equiv_cache: dict[tuple[str, str], frozenset[str]] = {}
+
+        # Pre-serialize immutable GeoJSON & Station directory payloads once for sub-ms responses
+        self._shapes_geojson: dict[str, Any] = {
+            "type": "FeatureCollection",
+            "features": [
+                {
+                    "type": "Feature",
+                    "properties": {
+                        "shape_id": shp.shape_id,
+                        "line_id": shp.line_id,
+                        "color": shp.color,
+                    },
+                    "geometry": {
+                        "type": "LineString",
+                        "coordinates": shp.coordinates,
+                    },
+                }
+                for shp in self.track_shapes
+            ],
+        }
+        self.shapes_json_bytes: bytes = json.dumps(
+            self._shapes_geojson, separators=(",", ":")
+        ).encode("utf-8")
+        self.shapes_gzip_bytes: bytes = gzip.compress(self.shapes_json_bytes, compresslevel=6)
+        self.shapes_etag: str = f'"{hashlib.sha256(self.shapes_json_bytes).hexdigest()[:16]}"'
+
+        self.stations_json_bytes: bytes = json.dumps(
+            [s.model_dump() for s in self.stations], separators=(",", ":")
+        ).encode("utf-8")
+        self.stations_gzip_bytes: bytes = gzip.compress(self.stations_json_bytes, compresslevel=6)
+        self.stations_etag: str = f'"{hashlib.sha256(self.stations_json_bytes).hexdigest()[:16]}"'
+
+    def list_entrances(self, station_id: int) -> list[StationEntrance]:
+        return list(self.entrances_by_station.get(station_id, ()))
+
+    def get_complex_siblings(self, complex_id: str | None, exclude_station_id: int) -> list[Station]:
+        if not complex_id:
+            return []
+        return [s for s in self.siblings_by_complex.get(complex_id, ()) if s.id != exclude_station_id]
+
+    def find_nearest_entrance(
+        self,
+        lat: float,
+        lon: float,
+        station_id: int,
+        *,
+        accessible_only: bool = False,
+        require_entry: bool = False,
+        require_exit: bool = False,
+    ) -> StationEntrance | None:
+        all_ent = self.entrances_by_station.get(station_id)
+        if not all_ent:
+            return None
+        entrances = [e for e in all_ent if e.accessible] if accessible_only else list(all_ent)
+        if not entrances and accessible_only:
+            entrances = list(all_ent)
+        if require_entry:
+            filtered = [e for e in entrances if e.entry_allowed]
+            if filtered:
+                entrances = filtered
+        if require_exit:
+            filtered = [e for e in entrances if e.exit_allowed]
+            if filtered:
+                entrances = filtered
+        if not entrances:
+            return None
+        return min(entrances, key=lambda e: haversine_meters(lat, lon, e.latitude, e.longitude))
 
     def nearby_stations(
         self,
@@ -63,8 +156,13 @@ class TransitGraph:
         excluded_stops: set[str] | None = None,
     ) -> list[tuple[Station, float]]:
         """Return nearest routable stations with estimated urban walking distance in meters."""
+        # Fast bounding-box pre-filter (~0.025 deg ~ 2.7km) avoids haversine on distant boroughs
+        max_dlat = max_distance_m / 111_000.0 + 0.002
+        max_dlon = max_distance_m / 84_000.0 + 0.002
         candidates: list[tuple[Station, float]] = []
         for st in self.stations:
+            if abs(st.latitude - lat) > max_dlat or abs(st.longitude - lon) > max_dlon:
+                continue
             sid = st.gtfs_stop_id
             if sid not in self.lines_at_stop:
                 continue
@@ -81,6 +179,11 @@ class TransitGraph:
 
     def equivalent_lines_for_leg(self, from_stop_id: str, to_stop_id: str, max_hops: int = 28) -> set[str]:
         """Return all subway lines that directly connect `from_stop_id` to `to_stop_id`."""
+        cache_key = (from_stop_id, to_stop_id)
+        cached = self._equiv_cache.get(cache_key)
+        if cached is not None:
+            return set(cached)
+
         shared = self.lines_at_stop.get(from_stop_id, set()) & self.lines_at_stop.get(to_stop_id, set())
         valid: set[str] = set()
         for line in shared:
@@ -97,6 +200,9 @@ class TransitGraph:
                     if nxt not in visited:
                         visited.add(nxt)
                         queue.append((nxt, depth + 1))
+
+        if len(self._equiv_cache) < 2048:
+            self._equiv_cache[cache_key] = frozenset(valid)
         return valid
 
     def leg_geometry(self, line_id: str, stop_ids: list[str]) -> list[list[float]]:
@@ -109,7 +215,6 @@ class TransitGraph:
         if not shapes:
             return [[round(s.longitude, 5), round(s.latitude, 5)] for s in stations]
 
-        # Try slicing one continuous shape for the entire leg first (cleanest continuous curve)
         start_pt = (stations[0].longitude, stations[0].latitude)
         end_pt = (stations[-1].longitude, stations[-1].latitude)
         best_slice: list[list[float]] | None = None
@@ -124,7 +229,6 @@ class TransitGraph:
         if best_slice is not None:
             return best_slice
 
-        # Fallback: stitch per-hop slices or straight segments between adjacent stops
         stitched: list[list[float]] = []
         for idx in range(len(stations) - 1):
             p1 = (stations[idx].longitude, stations[idx].latitude)
@@ -144,21 +248,4 @@ class TransitGraph:
 
     def network_shapes_geojson(self) -> dict[str, Any]:
         """Return all simplified NYC subway shapes as a MapLibre-ready GeoJSON FeatureCollection."""
-        return {
-            "type": "FeatureCollection",
-            "features": [
-                {
-                    "type": "Feature",
-                    "properties": {
-                        "shape_id": shp.shape_id,
-                        "line_id": shp.line_id,
-                        "color": shp.color,
-                    },
-                    "geometry": {
-                        "type": "LineString",
-                        "coordinates": shp.coordinates,
-                    },
-                }
-                for shp in self.track_shapes
-            ],
-        }
+        return self._shapes_geojson

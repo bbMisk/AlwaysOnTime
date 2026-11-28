@@ -1,14 +1,15 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { Accessibility, AlertTriangle, CheckCircle2, Navigation, Trash2 } from 'lucide-react';
 import { api } from '../../api/client';
+import { useFavoriteActions } from '../../hooks/useFavoriteActions';
 import { t } from '../../lib/i18n';
 import { ALL_SUBWAY_LINES } from '../../lib/mta';
 import { useAppStore } from '../../store/useAppStore';
 import { SubwayBullet } from '../common/SubwayBullet';
 
 export function FavoritesPanel() {
-  const queryClient = useQueryClient();
   const { locale, openStation, setOrigin, setActiveTab } = useAppStore();
+  const { toggleLine, removeFavorite } = useFavoriteActions();
 
   const { data: favorites = [] } = useQuery({
     queryKey: ['favorites'],
@@ -30,29 +31,6 @@ export function FavoritesPanel() {
     return f.station_id !== null;
   });
 
-  const toggleLineMutation = useMutation({
-    mutationFn: async (line: string) => {
-      const existingId = watchedLineMap.get(line);
-      if (existingId !== undefined) {
-        await api.removeFavorite(existingId);
-      } else {
-        await api.addFavorite({ route_id: line });
-      }
-    },
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['favorites'] });
-      void queryClient.invalidateQueries({ queryKey: ['favorites-alerts'] });
-    },
-  });
-
-  const deleteFavMutation = useMutation({
-    mutationFn: (id: number) => api.removeFavorite(id),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['favorites'] });
-      void queryClient.invalidateQueries({ queryKey: ['favorites-alerts'] });
-    },
-  });
-
   return (
     <div className="flex flex-col gap-4">
       {/* Watched Lines Selector */}
@@ -68,7 +46,7 @@ export function FavoritesPanel() {
                 key={line}
                 type="button"
                 aria-pressed={watched}
-                onClick={() => toggleLineMutation.mutate(line)}
+                onClick={() => toggleLine.mutate({ line, existingId: watchedLineMap.get(line) })}
                 className="p-0.5 rounded-full transition-all cursor-pointer hover:scale-105"
                 style={{
                   opacity: watched ? 1 : 0.35,
@@ -167,7 +145,7 @@ export function FavoritesPanel() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => deleteFavMutation.mutate(fav.id)}
+                    onClick={() => removeFavorite.mutate(fav.id)}
                     className="p-1 rounded hover:bg-[var(--surface-hover)] text-[var(--ink-muted)] hover:text-[var(--crimson)] cursor-pointer"
                     aria-label="Remove saved station"
                   >

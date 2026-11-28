@@ -22,9 +22,17 @@ export default defineConfig({
     sourcemap: false,
     rollupOptions: {
       output: {
-        manualChunks: {
-          maplibre: ['maplibre-gl'],
-          react: ['react', 'react-dom', '@tanstack/react-query'],
+        manualChunks(id) {
+          if (id.includes('node_modules/maplibre-gl')) return 'maplibre';
+          if (
+            id.includes('node_modules/react/') ||
+            id.includes('node_modules/react-dom/') ||
+            id.includes('node_modules/scheduler/') ||
+            id.includes('node_modules/@tanstack/')
+          ) {
+            return 'vendor-react';
+          }
+          return undefined;
         },
       },
     },

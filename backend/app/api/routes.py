@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
 from app.api.deps import get_container
 from app.container import AppContainer
@@ -31,12 +31,13 @@ async def reverse_geocode(
     return {"latitude": lat, "longitude": lon, "display_name": display}
 
 
-@router.post("/plan", response_model=RoutePlanResponse)
+@router.post("/plan", responses={200: {"model": RoutePlanResponse}})
 async def plan_route(
     payload: RoutePlanRequest,
     container: AppContainer = Depends(get_container),
-) -> RoutePlanResponse:
+) -> Response:
     try:
-        return await container.planner.plan(payload)
+        result = await container.planner.plan(payload)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return Response(content=result.model_dump_json(), media_type="application/json")

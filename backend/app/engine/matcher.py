@@ -3,10 +3,24 @@
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 
 from app.domain.realtime import ElevatorOutage
 from app.domain.routing import LocationSuggestion
 from app.domain.transit import Station
+
+_ABBREV_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"\bavenue\b|\bave\b"), "av"),
+    (re.compile(r"\bstreet\b|\bstr\b"), "st"),
+    (re.compile(r"\bsquare\b"), "sq"),
+    (re.compile(r"\bboulevard\b"), "blvd"),
+    (re.compile(r"\bheights\b"), "hts"),
+    (re.compile(r"\bparkway\b"), "pkwy"),
+    (re.compile(r"\bcenter\b|\bcentre\b"), "ctr"),
+    (re.compile(r"[^a-z0-9\s]"), " "),
+)
+_WORD_SPLIT_RE = re.compile(r"[\s\-/]+")
+_LINE_NOISE_RE = re.compile(r"\b(train|line|subway)\b")
 
 NYC_LANDMARKS: tuple[tuple[str, str, float, float], ...] = (
     ("NYU Stern School of Business", "44 W 4th St, Manhattan", 40.7290, -73.9965),
@@ -35,16 +49,11 @@ NYC_LANDMARKS: tuple[tuple[str, str, float, float], ...] = (
 )
 
 
+@lru_cache(maxsize=1024)
 def normalize_station_name(name: str) -> str:
     text = (name or "").lower().strip()
-    text = re.sub(r"\bavenue\b|\bave\b", "av", text)
-    text = re.sub(r"\bstreet\b|\bstr\b", "st", text)
-    text = re.sub(r"\bsquare\b", "sq", text)
-    text = re.sub(r"\bboulevard\b", "blvd", text)
-    text = re.sub(r"\bheights\b", "hts", text)
-    text = re.sub(r"\bparkway\b", "pkwy", text)
-    text = re.sub(r"\bcenter\b|\bcentre\b", "ctr", text)
-    text = re.sub(r"[^a-z0-9\s]", " ", text)
+    for pattern, repl in _ABBREV_RULES:
+        text = pattern.sub(repl, text)
     return " ".join(text.split())
 
 
@@ -90,7 +99,7 @@ def _score_match(q_lower: str, q_words: list[str], candidate: str) -> int:
         return 1000
     if cand.startswith(q_lower):
         return 900
-    words = re.split(r"[\s\-/]+", cand)
+    words = _WORD_SPLIT_RE.split(cand)
     if any(w.startswith(q_lower) for w in words):
         return 800
     if q_lower in cand:
@@ -110,7 +119,7 @@ def search_local_places(
     if len(q) < 2:
         return []
     q_lower = q.lower()
-    q_words = [w for w in re.split(r"[\s\-/]+", q_lower) if w]
+    q_words = [w for w in _WORD_SPLIT_RE.split(q_lower) if w]
 
     scored: list[tuple[int, LocationSuggestion]] = []
     seen_complex_names: set[tuple[str, str]] = set()
@@ -118,7 +127,7 @@ def search_local_places(
     for st in stations:
         score = _score_match(q_lower, q_words, st.name)
         if score == 0 and st.lines:
-            q_line = re.sub(r"\b(train|line|subway)\b", "", q_lower).strip().upper()
+            q_line = _LINE_NOISE_RE.sub("", q_lower).strip().upper()
             if q_line and q_line in st.lines:
                 score = 520
         if score == 0 and st.borough and q_lower in f"{st.name} {st.borough}".lower():

@@ -34,7 +34,6 @@ from app.engine.scoring import (
     rank_and_deduplicate_routes,
     select_catchable_trains,
 )
-from app.infrastructure.database import TransitRepository
 from app.infrastructure.geocoding import GeocodingClient
 from app.infrastructure.mta_realtime import MTARealtimeClient
 
@@ -52,12 +51,10 @@ class PlannerService:
 
     def __init__(
         self,
-        repo: TransitRepository,
         graph: TransitGraph,
         mta: MTARealtimeClient,
         geocoder: GeocodingClient,
     ) -> None:
-        self._repo = repo
         self._graph = graph
         self._mta = mta
         self._geocoder = geocoder
@@ -86,14 +83,14 @@ class PlannerService:
         origin_st = itin.origin_station
         dest_st = itin.dest_station
 
-        orig_ent = self._repo.find_nearest_entrance(
+        orig_ent = self._graph.find_nearest_entrance(
             origin_pt.latitude,
             origin_pt.longitude,
             origin_st.id,
             accessible_only=accessible_only,
             require_entry=True,
         )
-        dest_ent = self._repo.find_nearest_entrance(
+        dest_ent = self._graph.find_nearest_entrance(
             dest_pt.latitude,
             dest_pt.longitude,
             dest_st.id,
@@ -359,12 +356,11 @@ class PlannerService:
         )
 
     async def plan(self, req: RoutePlanRequest) -> RoutePlanResponse:
-        origin_pt, dest_pt, active_alerts, elevator_outages, net_status = await asyncio.gather(
+        origin_pt, dest_pt, active_alerts, elevator_outages = await asyncio.gather(
             self._resolve_endpoint(req.origin, req.origin_lat, req.origin_lon),
             self._resolve_endpoint(req.destination, req.dest_lat, req.dest_lon),
             self._mta.fetch_alerts(include_upcoming=False),
             self._mta.fetch_elevator_outages(include_upcoming=False),
-            self._mta.build_network_status(stations_by_gtfs=None),
         )
 
         if origin_pt is None or dest_pt is None:
@@ -404,16 +400,20 @@ class PlannerService:
 
         mild_penalties: dict[str, float] = {}
         safety_penalties: dict[str, float] = {}
-        for line_st in net_status.lines:
-            if line_st.status == "SUSPENDED":
-                mild_penalties[line_st.line] = 900.0
-                safety_penalties[line_st.line] = 1500.0
-            elif line_st.status == "DELAYS":
-                mild_penalties[line_st.line] = 180.0
-                safety_penalties[line_st.line] = 480.0
-            elif line_st.status in ("SERVICE CHANGE", "PLANNED WORK"):
-                mild_penalties[line_st.line] = 60.0
-                safety_penalties[line_st.line] = 180.0
+        for alert in active_alerts:
+            if alert.category == "SUSPENDED":
+                m_pen, s_pen = 900.0, 1500.0
+            elif alert.category == "DELAYS":
+                m_pen, s_pen = 180.0, 480.0
+            elif alert.category in ("SERVICE CHANGE", "PLANNED WORK"):
+                m_pen, s_pen = 60.0, 180.0
+            else:
+                continue
+            for line in alert.lines:
+                if m_pen > mild_penalties.get(line, 0.0):
+                    mild_penalties[line] = m_pen
+                if s_pen > safety_penalties.get(line, 0.0):
+                    safety_penalties[line] = s_pen
 
         pool = generate_corridor_pool(
             self._graph,

@@ -48,18 +48,20 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
-  searchLocations: (q: string) =>
-    requestJson<LocationSuggestion[]>(`/api/v1/routes/search?q=${encodeURIComponent(q)}`),
+  searchLocations: (q: string, signal?: AbortSignal) =>
+    requestJson<LocationSuggestion[]>(`/api/v1/routes/search?q=${encodeURIComponent(q)}`, { signal }),
 
-  reverseGeocode: (lat: number, lon: number) =>
+  reverseGeocode: (lat: number, lon: number, signal?: AbortSignal) =>
     requestJson<{ latitude: number; longitude: number; display_name: string }>(
-      `/api/v1/routes/reverse?lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}`
+      `/api/v1/routes/reverse?lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}`,
+      { signal }
     ),
 
-  planRoute: (payload: RoutePlanRequest) =>
+  planRoute: (payload: RoutePlanRequest, signal?: AbortSignal) =>
     requestJson<RoutePlanResponse>('/api/v1/routes/plan', {
       method: 'POST',
       body: JSON.stringify(payload),
+      signal,
     }),
 
   getNetworkStatus: () => requestJson<NetworkStatusSummary>('/api/v1/network/status'),

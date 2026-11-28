@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { AlertTriangle, ArrowRight, CheckCircle2, ChevronRight, Footprints, ShieldCheck, Zap } from 'lucide-react';
 import { t, translateStrategyBadge, type Locale } from '../../lib/i18n';
 import type { RouteOption } from '../../types/api';
@@ -20,7 +21,7 @@ function StrategyIcon({ strategy }: { strategy: RouteOption['strategy'] }) {
   return null;
 }
 
-export function RouteCard({ route, selected, locale, onSelect, onInspect }: RouteCardProps) {
+export const RouteCard = memo(function RouteCard({ route, selected, locale, onSelect, onInspect }: RouteCardProps) {
   const primary = route.trains[0];
   const backup = route.trains[1];
   const isArriveBy = route.leave_by.mode === 'arrive_by';
@@ -229,4 +230,4 @@ export function RouteCard({ route, selected, locale, onSelect, onInspect }: Rout
       </div>
     </article>
   );
-}
+});

@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import {
   Accessibility,
   AlertTriangle,
@@ -12,6 +12,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { api } from '../../api/client';
+import { useFavoriteActions } from '../../hooks/useFavoriteActions';
 import { t } from '../../lib/i18n';
 import { useAppStore } from '../../store/useAppStore';
 import type { Arrival } from '../../types/api';
@@ -70,8 +71,8 @@ function DirectionList({
 }
 
 export function StationDrawer({ stationId }: { stationId: number }) {
-  const queryClient = useQueryClient();
   const { locale, openStation, setActiveTab, setOrigin, setDestination } = useAppStore();
+  const { toggleStation } = useFavoriteActions();
 
   const { data, isLoading, isFetching, refetch } = useQuery({
     queryKey: ['station-detail', stationId],
@@ -85,20 +86,6 @@ export function StationDrawer({ stationId }: { stationId: number }) {
   });
 
   const savedEntry = favorites.find((f) => f.station_id === stationId);
-
-  const toggleSaveMutation = useMutation({
-    mutationFn: async () => {
-      if (savedEntry) {
-        await api.removeFavorite(savedEntry.id);
-      } else {
-        await api.addFavorite({ station_id: stationId });
-      }
-    },
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['favorites'] });
-      void queryClient.invalidateQueries({ queryKey: ['favorites-alerts'] });
-    },
-  });
 
   if (isLoading || !data) {
     return (
@@ -144,8 +131,8 @@ export function StationDrawer({ stationId }: { stationId: number }) {
           </div>
           <button
             type="button"
-            onClick={() => toggleSaveMutation.mutate()}
-            disabled={toggleSaveMutation.isPending}
+            onClick={() => toggleStation.mutate({ station, existingId: savedEntry?.id })}
+            disabled={toggleStation.isPending}
             className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11.5px] font-semibold cursor-pointer transition-colors shrink-0"
             style={{
               background: savedEntry ? 'var(--accent)' : 'var(--surface-muted)',

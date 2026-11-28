@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Accessibility, ArrowUpDown, Clock, Footprints, Loader2, RefreshCw, Search } from 'lucide-react';
 import { api } from '../../api/client';
 import { t } from '../../lib/i18n';
@@ -35,6 +35,9 @@ export function PlannerPanel() {
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const planAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => () => planAbortRef.current?.abort(), []);
 
   const runPlan = async (
     override?: {
@@ -47,31 +50,41 @@ export function PlannerPanel() {
     const d = override?.destination ?? destination;
     if (!o.label.trim() || !d.label.trim()) return;
 
+    planAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    planAbortRef.current = ctrl;
+
     if (!silent) {
       setLoading(true);
       setError(null);
     }
 
     try {
-      const res = await api.planRoute({
-        origin: o.label.trim(),
-        origin_lat: o.lat,
-        origin_lon: o.lon,
-        destination: d.label.trim(),
-        dest_lat: d.lat,
-        dest_lon: d.lon,
-        accessible_only: accessibleOnly,
-        mode,
-        arrive_by: mode === 'arrive_by' ? arriveBy : undefined,
-        buffer_profile: bufferProfile,
-      });
-      setPlanResponse(res);
+      const res = await api.planRoute(
+        {
+          origin: o.label.trim(),
+          origin_lat: o.lat,
+          origin_lon: o.lon,
+          destination: d.label.trim(),
+          dest_lat: d.lat,
+          dest_lon: d.lon,
+          accessible_only: accessibleOnly,
+          mode,
+          arrive_by: mode === 'arrive_by' ? arriveBy : undefined,
+          buffer_profile: bufferProfile,
+        },
+        ctrl.signal
+      );
+      if (!ctrl.signal.aborted) {
+        setPlanResponse(res);
+      }
     } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
       if (!silent) {
         setError(err instanceof Error ? err.message : 'Unable to plan route.');
       }
     } finally {
-      if (!silent) setLoading(false);
+      if (!silent && planAbortRef.current === ctrl) setLoading(false);
     }
   };
 

@@ -12,8 +12,9 @@ Interactive OpenAPI / Swagger documentation is served automatically at **`/api/d
 
 | Method | Path | Description |
 |---|---|---|
-| `POST` | `/api/v1/routes/plan` | Computes up to 4 distinct NYC subway corridors with live arrivals, curved GeoJSON leg geometry, transparent reliability breakdown, and **Leave-Now** or **Arrive-By** (`standard` / `zero_risk`) timing. |
-| `GET` | `/api/v1/geocode/suggest?q=...` | Fast hybrid autocomplete combining local NYC stations, landmarks, and NYC-bounded Nominatim addresses. |
+| `POST` | `/api/v1/routes/plan` | Computes up to 5 distinct NYC subway corridors with live arrivals, curved GeoJSON leg geometry, transparent reliability breakdown, and **Leave-Now** or **Arrive-By** (`standard` / `zero_risk`) timing. |
+| `GET` | `/api/v1/routes/search?q=...` | Fast hybrid autocomplete combining local NYC stations, landmarks, and NYC-bounded Photon addresses. |
+| `GET` | `/api/v1/routes/reverse?lat=...&lon=...` | Reverse geocodes NYC coordinates to a concise street address. |
 
 ### Example `POST /api/v1/routes/plan` Request
 

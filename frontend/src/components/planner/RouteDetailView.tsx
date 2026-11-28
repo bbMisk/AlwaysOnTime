@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { t } from '../../lib/i18n';
 import { formatDistance } from '../../lib/mta';
-import { useAppStore } from '../../store/useAppStore';
+import { useAppStore, useMapInteraction } from '../../store/useAppStore';
 import type { RouteOption } from '../../types/api';
 import { ReliabilityRing } from '../common/ReliabilityRing';
 import { SubwayBullet } from '../common/SubwayBullet';
@@ -24,7 +24,8 @@ interface RouteDetailViewProps {
 }
 
 export function RouteDetailView({ route, onBack }: RouteDetailViewProps) {
-  const { locale, setHoveredLegIndex, focusMapOnCoords, openStation } = useAppStore();
+  const { locale, openStation } = useAppStore();
+  const { setHoveredLegIndex, focusMapOnCoords } = useMapInteraction();
   const [expandedLegs, setExpandedLegs] = useState<Record<number, boolean>>({});
   const isFutureArriveBy = route.leave_by.mode === 'arrive_by' && route.leave_by.leave_by_time !== 'Now';
 

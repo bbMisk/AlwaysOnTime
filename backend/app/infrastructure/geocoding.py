@@ -58,9 +58,11 @@ class GeocodingClient:
         self._owns_client = http_client is None
         self._http = http_client or httpx.AsyncClient(
             headers={"User-Agent": "AlwaysOnTime/3.0 (NYC Subway Reliability Planner)"},
-            timeout=6.0,
+            timeout=4.0,
+            limits=httpx.Limits(max_connections=32, max_keepalive_connections=16),
             follow_redirects=True,
         )
+        self._search_cache: AsyncTTLCache[list[LocationSuggestion]] = AsyncTTLCache(ttl_seconds=300.0)
         self._geocode_cache: AsyncTTLCache[GeoPoint] = AsyncTTLCache(ttl_seconds=3600.0)
         self._reverse_cache: AsyncTTLCache[str] = AsyncTTLCache(ttl_seconds=3600.0)
         self._walk_cache: AsyncTTLCache[WalkingRouteResult] = AsyncTTLCache(ttl_seconds=3600.0)
@@ -78,7 +80,7 @@ class GeocodingClient:
         if not self.allow_remote:
             return results[:limit]
 
-        try:
+        async def _load_remote() -> list[LocationSuggestion]:
             resp = await self._http.get(
                 "https://photon.komoot.io/api/",
                 params={
@@ -87,53 +89,62 @@ class GeocodingClient:
                     "bbox": f"{NYC_BBOX[0]},{NYC_BBOX[1]},{NYC_BBOX[2]},{NYC_BBOX[3]}",
                     "lang": "en",
                 },
-                timeout=3.0,
+                timeout=2.0,
             )
-            if resp.status_code == 200:
-                existing = {r.name.lower() for r in results}
-                for feat in resp.json().get("features", []):
-                    props = feat.get("properties") or {}
-                    coords = (feat.get("geometry") or {}).get("coordinates") or []
-                    if len(coords) < 2:
-                        continue
-                    lon, lat = float(coords[0]), float(coords[1])
-                    if not is_in_nyc(lat, lon):
-                        continue
+            if resp.status_code != 200:
+                return []
+            remote_items: list[LocationSuggestion] = []
+            for feat in resp.json().get("features", []):
+                props = feat.get("properties") or {}
+                coords = (feat.get("geometry") or {}).get("coordinates") or []
+                if len(coords) < 2:
+                    continue
+                lon, lat = float(coords[0]), float(coords[1])
+                if not is_in_nyc(lat, lon):
+                    continue
 
-                    name = str(props.get("name") or "").strip()
-                    housenumber = str(props.get("housenumber") or "").strip()
-                    street = str(props.get("street") or "").strip()
-                    district = str(
-                        props.get("district") or props.get("city") or props.get("town") or ""
-                    ).strip()
+                name = str(props.get("name") or "").strip()
+                housenumber = str(props.get("housenumber") or "").strip()
+                street = str(props.get("street") or "").strip()
+                district = str(
+                    props.get("district") or props.get("city") or props.get("town") or ""
+                ).strip()
 
-                    addr_parts: list[str] = []
-                    if housenumber and street:
-                        addr_parts.append(f"{housenumber} {street}")
-                    elif street:
-                        addr_parts.append(street)
-                    if district and district.lower() != name.lower():
-                        addr_parts.append(district)
+                addr_parts: list[str] = []
+                if housenumber and street:
+                    addr_parts.append(f"{housenumber} {street}")
+                elif street:
+                    addr_parts.append(street)
+                if district and district.lower() != name.lower():
+                    addr_parts.append(district)
 
-                    if not name and addr_parts:
-                        name = addr_parts[0]
-                        addr_parts = addr_parts[1:]
-                    if not name or name.lower() in existing:
-                        continue
+                if not name and addr_parts:
+                    name = addr_parts[0]
+                    addr_parts = addr_parts[1:]
+                if not name:
+                    continue
 
-                    existing.add(name.lower())
-                    subtitle = ", ".join(addr_parts) or "New York, NY"
-                    display = f"{name}, {subtitle}" if addr_parts else name
-                    results.append(
-                        LocationSuggestion(
-                            display_name=display,
-                            name=name,
-                            subtitle=subtitle,
-                            latitude=lat,
-                            longitude=lon,
-                            kind="address",
-                        )
+                subtitle = ", ".join(addr_parts) or "New York, NY"
+                display = f"{name}, {subtitle}" if addr_parts else name
+                remote_items.append(
+                    LocationSuggestion(
+                        display_name=display,
+                        name=name,
+                        subtitle=subtitle,
+                        latitude=lat,
+                        longitude=lon,
+                        kind="address",
                     )
+                )
+            return remote_items
+
+        try:
+            remote = await self._search_cache.get_or_load(q.lower(), _load_remote)
+            existing = {r.name.lower() for r in results}
+            for item in remote:
+                if item.name.lower() not in existing:
+                    existing.add(item.name.lower())
+                    results.append(item)
         except Exception as exc:
             logger.debug("Photon autocomplete unavailable: %s", exc)
 
@@ -263,7 +274,7 @@ class GeocodingClient:
             try:
                 url = f"https://router.project-osrm.org/route/v1/foot/{start_lon},{start_lat};{end_lon},{end_lat}"
                 resp = await self._http.get(
-                    url, params={"overview": "full", "geometries": "geojson"}, timeout=2.5
+                    url, params={"overview": "full", "geometries": "geojson"}, timeout=1.8
                 )
                 if resp.status_code == 200:
                     routes = resp.json().get("routes") or []

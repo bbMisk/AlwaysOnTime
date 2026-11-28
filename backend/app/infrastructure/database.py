@@ -10,7 +10,6 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from app.domain.transit import (
-    RouteMeta,
     Station,
     StationEntrance,
     TrackEdge,
@@ -19,7 +18,6 @@ from app.domain.transit import (
     TransitDataset,
 )
 from app.domain.user import FavoriteItem
-from app.engine.geo import haversine_meters
 
 logger = logging.getLogger(__name__)
 SCHEMA_VERSION = "3"
@@ -301,40 +299,23 @@ class TransitRepository:
             south_label=str(row["south_label"] or "Downtown"),
         )
 
-    def list_stations(self) -> list[Station]:
+    def load_graph_snapshot(
+        self,
+    ) -> tuple[
+        list[Station],
+        list[StationEntrance],
+        list[TrackEdge],
+        list[TransferConnection],
+        list[TrackShape],
+    ]:
+        """Load all static transit tables in one single SQLite connection for fast boot."""
         with self._connect() as conn:
-            rows = conn.execute("SELECT * FROM stations ORDER BY name, id").fetchall()
-            return [self._row_to_station(r) for r in rows]
-
-    def get_station(self, station_id: int) -> Station | None:
-        with self._connect() as conn:
-            row = conn.execute("SELECT * FROM stations WHERE id = ?", (station_id,)).fetchone()
-            return self._row_to_station(row) if row else None
-
-    def get_station_by_gtfs(self, gtfs_stop_id: str) -> Station | None:
-        with self._connect() as conn:
-            row = conn.execute("SELECT * FROM stations WHERE gtfs_stop_id = ?", (gtfs_stop_id,)).fetchone()
-            return self._row_to_station(row) if row else None
-
-    def get_complex_siblings(self, complex_id: str | None, exclude_station_id: int) -> list[Station]:
-        if not complex_id:
-            return []
-        with self._connect() as conn:
-            rows = conn.execute(
-                "SELECT * FROM stations WHERE complex_id = ? AND id != ? ORDER BY name, id",
-                (complex_id, exclude_station_id),
-            ).fetchall()
-            return [self._row_to_station(r) for r in rows]
-
-    def list_entrances(self, station_id: int, accessible_only: bool = False) -> list[StationEntrance]:
-        with self._connect() as conn:
-            sql = "SELECT * FROM station_entrances WHERE station_id = ?"
-            if accessible_only:
-                sql += " AND accessible = 1"
-            sql += " ORDER BY id"
-            rows = conn.execute(sql, (station_id,)).fetchall()
-            return [
-                StationEntrance(
+            stations = [
+                self._row_to_station(r)
+                for r in conn.execute("SELECT * FROM stations ORDER BY name, id").fetchall()
+            ]
+            entrances = [
+                StationEntrance.model_construct(
                     id=int(r["id"]),
                     station_id=int(r["station_id"]),
                     gtfs_stop_id=str(r["gtfs_stop_id"]),
@@ -346,93 +327,42 @@ class TransitRepository:
                     entry_allowed=bool(r["entry_allowed"]),
                     exit_allowed=bool(r["exit_allowed"]),
                 )
-                for r in rows
+                for r in conn.execute("SELECT * FROM station_entrances ORDER BY station_id, id").fetchall()
             ]
-
-    def find_nearest_entrance(
-        self,
-        lat: float,
-        lon: float,
-        station_id: int,
-        *,
-        accessible_only: bool = False,
-        require_entry: bool = False,
-        require_exit: bool = False,
-    ) -> StationEntrance | None:
-        entrances = self.list_entrances(station_id, accessible_only=accessible_only)
-        if not entrances and accessible_only:
-            entrances = self.list_entrances(station_id, accessible_only=False)
-        if require_entry:
-            filtered = [e for e in entrances if e.entry_allowed]
-            if filtered:
-                entrances = filtered
-        if require_exit:
-            filtered = [e for e in entrances if e.exit_allowed]
-            if filtered:
-                entrances = filtered
-        if not entrances:
-            return None
-        return min(entrances, key=lambda e: haversine_meters(lat, lon, e.latitude, e.longitude))
-
-    def list_track_edges(self) -> list[TrackEdge]:
-        with self._connect() as conn:
-            rows = conn.execute(
-                "SELECT line_id, from_stop_id, to_stop_id, travel_seconds, daytime FROM track_edges"
-            ).fetchall()
-            return [
-                TrackEdge(
+            edges = [
+                TrackEdge.model_construct(
                     line_id=str(r["line_id"]),
                     from_stop_id=str(r["from_stop_id"]),
                     to_stop_id=str(r["to_stop_id"]),
                     travel_seconds=int(r["travel_seconds"]),
                     daytime=bool(r["daytime"]),
                 )
-                for r in rows
+                for r in conn.execute(
+                    "SELECT line_id, from_stop_id, to_stop_id, travel_seconds, daytime FROM track_edges"
+                ).fetchall()
             ]
-
-    def list_transfers(self) -> list[TransferConnection]:
-        with self._connect() as conn:
-            rows = conn.execute(
-                "SELECT from_stop_id, to_stop_id, min_transfer_time FROM station_transfers"
-            ).fetchall()
-            return [
-                TransferConnection(
+            transfers = [
+                TransferConnection.model_construct(
                     from_stop_id=str(r["from_stop_id"]),
                     to_stop_id=str(r["to_stop_id"]),
                     min_transfer_time=int(r["min_transfer_time"]),
                 )
-                for r in rows
+                for r in conn.execute(
+                    "SELECT from_stop_id, to_stop_id, min_transfer_time FROM station_transfers"
+                ).fetchall()
             ]
-
-    def list_track_shapes(self) -> list[TrackShape]:
-        with self._connect() as conn:
-            rows = conn.execute(
-                "SELECT shape_id, line_id, color, coordinates_json FROM track_shapes ORDER BY line_id, shape_id"
-            ).fetchall()
-            return [
-                TrackShape(
+            shapes = [
+                TrackShape.model_construct(
                     shape_id=str(r["shape_id"]),
                     line_id=str(r["line_id"]),
                     color=str(r["color"]),
-                    coordinates=json.loads(str(r["coordinates_json"])),
+                    coordinates=json.loads(r["coordinates_json"]),
                 )
-                for r in rows
+                for r in conn.execute(
+                    "SELECT shape_id, line_id, color, coordinates_json FROM track_shapes ORDER BY line_id, shape_id"
+                ).fetchall()
             ]
-
-    def list_routes_meta(self) -> list[RouteMeta]:
-        with self._connect() as conn:
-            rows = conn.execute("SELECT * FROM routes_meta ORDER BY sort_order, route_id").fetchall()
-            return [
-                RouteMeta(
-                    route_id=str(r["route_id"]),
-                    short_name=str(r["short_name"]),
-                    long_name=str(r["long_name"] or ""),
-                    color=str(r["color"]),
-                    text_color=str(r["text_color"]),
-                    sort_order=int(r["sort_order"]),
-                )
-                for r in rows
-            ]
+        return stations, entrances, edges, transfers, shapes
 
     def list_favorites(self, user_id: str) -> list[FavoriteItem]:
         with self._connect() as conn:

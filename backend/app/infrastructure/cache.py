@@ -1,4 +1,4 @@
-"""Generic thread- and async-safe TTL cache with stale-on-error resilience."""
+"""Async TTL cache with per-key singleflight coalescing and stale-on-error resilience."""
 
 from __future__ import annotations
 
@@ -11,13 +11,17 @@ T = TypeVar("T")
 
 
 class AsyncTTLCache(Generic[T]):
-    """In-memory TTL cache with per-key coalescing and stale-on-error fallback."""
+    """In-memory TTL cache with per-key in-flight coalescing and stale-on-error fallback.
+
+    Distinct keys load concurrently with zero head-of-line blocking; concurrent callers
+    for the same key share a single upstream request.
+    """
 
     def __init__(self, ttl_seconds: float, max_entries: int = 512) -> None:
         self._ttl = ttl_seconds
         self._max_entries = max_entries
         self._store: dict[str, tuple[T, float]] = {}
-        self._lock = asyncio.Lock()
+        self._inflight: dict[str, asyncio.Task[T]] = {}
 
     def get_fresh(self, key: str, now: float | None = None) -> T | None:
         ts_now = now if now is not None else time.monotonic()
@@ -34,9 +38,11 @@ class AsyncTTLCache(Generic[T]):
         return entry[0] if entry is not None else None
 
     def set(self, key: str, value: T, now: float | None = None) -> None:
-        if len(self._store) >= self._max_entries and key not in self._store:
-            # Evict oldest item deterministically
-            oldest_key = min(self._store.items(), key=lambda item: item[1][1])[0]
+        if key in self._store:
+            # Refresh insertion order for O(1) oldest eviction
+            self._store.pop(key, None)
+        elif len(self._store) >= self._max_entries:
+            oldest_key = next(iter(self._store))
             self._store.pop(oldest_key, None)
         self._store[key] = (value, now if now is not None else time.monotonic())
 
@@ -48,16 +54,24 @@ class AsyncTTLCache(Generic[T]):
         if fresh is not None:
             return fresh
 
-        async with self._lock:
-            fresh = self.get_fresh(key)
-            if fresh is not None:
-                return fresh
-            try:
-                value = await loader()
-                self.set(key, value)
-                return value
-            except Exception:
-                stale = self.get_stale(key)
-                if stale is not None:
-                    return stale
-                raise
+        task = self._inflight.get(key)
+        if task is None:
+
+            async def _run() -> T:
+                try:
+                    value = await loader()
+                    self.set(key, value)
+                    return value
+                except Exception:
+                    stale = self.get_stale(key)
+                    if stale is not None:
+                        return stale
+                    raise
+                finally:
+                    self._inflight.pop(key, None)
+
+            task = asyncio.create_task(_run())
+            self._inflight[key] = task
+
+        # Shield shared task so a single cancelled client doesn't abort fetch for peers
+        return await asyncio.shield(task)

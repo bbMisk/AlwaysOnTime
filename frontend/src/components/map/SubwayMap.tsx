@@ -3,7 +3,7 @@ import maplibregl from 'maplibre-gl';
 import type { FeatureCollection, GeoJsonProperties, Geometry } from 'geojson';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../../api/client';
-import { useAppStore } from '../../store/useAppStore';
+import { useAppStore, useMapInteraction } from '../../store/useAppStore';
 import type { LiveTrain, RouteOption, Station, StationEntrance, TrackShapesGeoJSON } from '../../types/api';
 
 const MAP_STYLES = {
@@ -62,8 +62,7 @@ function trainsToGeoJSON(trains: LiveTrain[], lineFilter: string | null): Featur
 function buildRouteOverlay(
   route: RouteOption | null,
   originCoords: [number, number] | null,
-  destCoords: [number, number] | null,
-  hoveredLegIdx: number | null
+  destCoords: [number, number] | null
 ): {
   walks: FeatureCollection;
   legs: FeatureCollection;
@@ -96,7 +95,6 @@ function buildRouteOverlay(
       leg_idx: idx,
       line: seg.line,
       color: seg.color,
-      dimmed: hoveredLegIdx !== null && hoveredLegIdx !== idx ? 1 : 0,
     },
     geometry: {
       type: 'LineString' as const,
@@ -165,6 +163,11 @@ function getRailPadding(): maplibregl.PaddingOptions {
     : { left: 32, right: 32, top: 72, bottom: Math.round(window.innerHeight * 0.44) };
 }
 
+function setSourceData(map: maplibregl.Map | null, loaded: boolean, id: string, data: FeatureCollection) {
+  if (!map || !loaded) return;
+  (map.getSource(id) as maplibregl.GeoJSONSource | undefined)?.setData(data);
+}
+
 export function SubwayMap() {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
@@ -180,10 +183,10 @@ export function SubwayMap() {
     planResponse,
     selectedRoute,
     selectedStationId,
-    hoveredLegIndex,
-    mapFocus,
     openStation,
   } = useAppStore();
+
+  const { hoveredLegIndex, mapFocus } = useMapInteraction();
 
   const { data: trackShapes } = useQuery({
     queryKey: ['network-shapes'],
@@ -200,7 +203,8 @@ export function SubwayMap() {
   const { data: liveTrains = [] } = useQuery({
     queryKey: ['live-trains'],
     queryFn: () => api.getLiveTrains(null),
-    refetchInterval: 25000,
+    staleTime: 15_000,
+    refetchInterval: 25_000,
   });
 
   const { data: stationDetail } = useQuery({
@@ -233,10 +237,9 @@ export function SubwayMap() {
       buildRouteOverlay(
         selectedRoute,
         planResponse ? [planResponse.origin.longitude, planResponse.origin.latitude] : null,
-        planResponse ? [planResponse.destination.longitude, planResponse.destination.latitude] : null,
-        hoveredLegIndex
+        planResponse ? [planResponse.destination.longitude, planResponse.destination.latitude] : null
       ),
-    [selectedRoute, planResponse, hoveredLegIndex]
+    [selectedRoute, planResponse]
   );
 
   const entrancesGeo = useMemo(
@@ -244,8 +247,8 @@ export function SubwayMap() {
     [stationDetail]
   );
 
-  // Latest data refs so `style.load` re-hydrates cleanly on theme switch
-  const latestRef = useRef({
+  // Latest data snapshot ref so `style.load` re-hydrates cleanly on theme switch
+  const latestSnapshot = {
     filteredShapes,
     stationsGeo,
     trainsGeo,
@@ -255,20 +258,12 @@ export function SubwayMap() {
     showTrains,
     showStations,
     hasActiveRoute: Boolean(selectedRoute),
-    theme,
-  });
-  latestRef.current = {
-    filteredShapes,
-    stationsGeo,
-    trainsGeo,
-    routeOverlay,
-    entrancesGeo,
-    showTracks,
-    showTrains,
-    showStations,
-    hasActiveRoute: Boolean(selectedRoute),
+    activeLineFilter,
+    hoveredLegIndex,
     theme,
   };
+  const latestRef = useRef(latestSnapshot);
+  latestRef.current = latestSnapshot;
 
   function installLayers(map: maplibregl.Map) {
     const cur = latestRef.current;
@@ -305,7 +300,7 @@ export function SubwayMap() {
         paint: {
           'line-color': ['get', 'color'],
           'line-width': ['interpolate', ['linear'], ['zoom'], 10, 1.4, 13, 2.4, 16, 4],
-          'line-opacity': cur.hasActiveRoute ? 0.14 : isDark ? 0.52 : 0.45,
+          'line-opacity': cur.hasActiveRoute ? 0.14 : cur.activeLineFilter ? 0.85 : isDark ? 0.52 : 0.45,
         },
       });
     }
@@ -342,7 +337,7 @@ export function SubwayMap() {
           'circle-color': ['get', 'color'],
           'circle-stroke-color': isDark ? '#09090b' : '#ffffff',
           'circle-stroke-width': 1.5,
-          'circle-opacity': cur.hasActiveRoute ? 0.28 : 0.95,
+          'circle-opacity': cur.hasActiveRoute ? 0.25 : 0.95,
         },
       });
     }
@@ -385,7 +380,7 @@ export function SubwayMap() {
         paint: {
           'line-color': isDark ? '#09090b' : '#ffffff',
           'line-width': 9,
-          'line-opacity': ['case', ['==', ['get', 'dimmed'], 1], 0.25, 0.92],
+          'line-opacity': 0.92,
         },
       });
     }
@@ -399,7 +394,7 @@ export function SubwayMap() {
         paint: {
           'line-color': ['get', 'color'],
           'line-width': 5.2,
-          'line-opacity': ['case', ['==', ['get', 'dimmed'], 1], 0.3, 1],
+          'line-opacity': 1,
         },
       });
     }
@@ -410,31 +405,10 @@ export function SubwayMap() {
         type: 'circle',
         source: 'aot-route-stops',
         paint: {
-          'circle-radius': [
-            'match',
-            ['get', 'kind'],
-            'transfer', 7.5,
-            'terminal', 6.2,
-            4.0,
-          ],
-          'circle-color': [
-            'match',
-            ['get', 'kind'],
-            'transfer', '#ffffff',
-            ['get', 'color'],
-          ],
-          'circle-stroke-width': [
-            'match',
-            ['get', 'kind'],
-            'transfer', 3,
-            2,
-          ],
-          'circle-stroke-color': [
-            'match',
-            ['get', 'kind'],
-            'transfer', '#09090b',
-            '#ffffff',
-          ],
+          'circle-radius': ['match', ['get', 'kind'], 'transfer', 7.5, 'terminal', 6.2, 4.0],
+          'circle-color': ['match', ['get', 'kind'], 'transfer', '#ffffff', ['get', 'color']],
+          'circle-stroke-width': ['match', ['get', 'kind'], 'transfer', 3, 2],
+          'circle-stroke-color': ['match', ['get', 'kind'], 'transfer', '#09090b', '#ffffff'],
         },
       });
     }
@@ -476,8 +450,6 @@ export function SubwayMap() {
       installLayers(map);
     });
 
-    // Unified hit-tested click handler with generous ±10px touch/click box so station & transfer
-    // circles remain 100% responsive even across style/theme reloads.
     const interactiveLayers = ['aot-route-stops-circle', 'aot-stations-circle', 'aot-trains-circle'];
     const queryHit = (pt: maplibregl.Point) => {
       const present = interactiveLayers.filter((id) => Boolean(map.getLayer(id)));
@@ -524,7 +496,6 @@ export function SubwayMap() {
 
         const title = document.createElement('strong');
         title.textContent = String(p.station_name ?? '');
-
         row.append(bullet, title);
 
         const sub = document.createElement('div');
@@ -539,12 +510,22 @@ export function SubwayMap() {
       }
     });
 
+    // rAF-throttled hover cursor check avoids 120Hz queryRenderedFeatures calls
+    let rafId = 0;
+    let pendingPt: maplibregl.Point | null = null;
     map.on('mousemove', (e) => {
-      const hits = queryHit(e.point);
-      map.getCanvas().style.cursor = hits.length > 0 ? 'pointer' : '';
+      pendingPt = e.point;
+      if (rafId) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = 0;
+        if (!pendingPt || !styleLoadedRef.current) return;
+        const hits = queryHit(pendingPt);
+        map.getCanvas().style.cursor = hits.length > 0 ? 'pointer' : '';
+      });
     });
 
     return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
       styleLoadedRef.current = false;
       map.remove();
       mapRef.current = null;
@@ -561,22 +542,36 @@ export function SubwayMap() {
     map.setStyle(MAP_STYLES[theme]);
   }, [theme]);
 
-  // Sync live GeoJSON sources & visibility
+  // Granular per-source sync effects — each dataset updates WebGL independently
+  useEffect(() => {
+    setSourceData(mapRef.current, styleLoadedRef.current, 'aot-tracks', filteredShapes as unknown as FeatureCollection);
+  }, [filteredShapes]);
+
+  useEffect(() => {
+    setSourceData(mapRef.current, styleLoadedRef.current, 'aot-stations', stationsGeo);
+  }, [stationsGeo]);
+
+  useEffect(() => {
+    setSourceData(mapRef.current, styleLoadedRef.current, 'aot-trains', trainsGeo);
+  }, [trainsGeo]);
+
+  useEffect(() => {
+    setSourceData(mapRef.current, styleLoadedRef.current, 'aot-entrances', entrancesGeo);
+  }, [entrancesGeo]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    const loaded = styleLoadedRef.current;
+    setSourceData(map, loaded, 'aot-route-walks', routeOverlay.walks);
+    setSourceData(map, loaded, 'aot-route-legs', routeOverlay.legs);
+    setSourceData(map, loaded, 'aot-route-stops', routeOverlay.stops);
+    setSourceData(map, loaded, 'aot-route-endpoints', routeOverlay.endpoints);
+  }, [routeOverlay]);
+
+  // Layer visibility & route-dimming opacity sync
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !styleLoadedRef.current) return;
-
-    (map.getSource('aot-tracks') as maplibregl.GeoJSONSource | undefined)?.setData(
-      filteredShapes as unknown as FeatureCollection
-    );
-    (map.getSource('aot-stations') as maplibregl.GeoJSONSource | undefined)?.setData(stationsGeo);
-    (map.getSource('aot-trains') as maplibregl.GeoJSONSource | undefined)?.setData(trainsGeo);
-    (map.getSource('aot-entrances') as maplibregl.GeoJSONSource | undefined)?.setData(entrancesGeo);
-    (map.getSource('aot-route-walks') as maplibregl.GeoJSONSource | undefined)?.setData(routeOverlay.walks);
-    (map.getSource('aot-route-legs') as maplibregl.GeoJSONSource | undefined)?.setData(routeOverlay.legs);
-    (map.getSource('aot-route-stops') as maplibregl.GeoJSONSource | undefined)?.setData(routeOverlay.stops);
-    (map.getSource('aot-route-endpoints') as maplibregl.GeoJSONSource | undefined)?.setData(routeOverlay.endpoints);
-
     const hasRoute = Boolean(selectedRoute);
     if (map.getLayer('aot-tracks-line')) {
       map.setLayoutProperty('aot-tracks-line', 'visibility', showTracks ? 'visible' : 'none');
@@ -594,19 +589,27 @@ export function SubwayMap() {
       map.setLayoutProperty('aot-trains-circle', 'visibility', showTrains ? 'visible' : 'none');
       map.setPaintProperty('aot-trains-circle', 'circle-opacity', hasRoute ? 0.25 : 0.95);
     }
-  }, [
-    filteredShapes,
-    stationsGeo,
-    trainsGeo,
-    entrancesGeo,
-    routeOverlay,
-    showTracks,
-    showTrains,
-    showStations,
-    selectedRoute,
-    activeLineFilter,
-    theme,
-  ]);
+  }, [showTracks, showTrains, showStations, selectedRoute, activeLineFilter, theme]);
+
+  // GPU-only route leg hover highlight (zero GeoJSON serialization!)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !styleLoadedRef.current) return;
+    if (map.getLayer('aot-route-legs-line')) {
+      map.setPaintProperty(
+        'aot-route-legs-line',
+        'line-opacity',
+        hoveredLegIndex === null ? 1 : ['case', ['==', ['get', 'leg_idx'], hoveredLegIndex], 1, 0.28]
+      );
+    }
+    if (map.getLayer('aot-route-legs-casing')) {
+      map.setPaintProperty(
+        'aot-route-legs-casing',
+        'line-opacity',
+        hoveredLegIndex === null ? 0.92 : ['case', ['==', ['get', 'leg_idx'], hoveredLegIndex], 0.95, 0.24]
+      );
+    }
+  }, [hoveredLegIndex]);
 
   // Auto-fit map bounds whenever selected route changes
   useEffect(() => {

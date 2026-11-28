@@ -25,6 +25,7 @@ export function LocationCombobox({
   const [activeIdx, setActiveIdx] = useState(-1);
   const [locating, setLocating] = useState(false);
   const timerRef = useRef<number | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
   const wrapRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -34,11 +35,16 @@ export function LocationCombobox({
       }
     };
     document.addEventListener('mousedown', onDocClick);
-    return () => document.removeEventListener('mousedown', onDocClick);
+    return () => {
+      document.removeEventListener('mousedown', onDocClick);
+      if (timerRef.current) window.clearTimeout(timerRef.current);
+      abortRef.current?.abort();
+    };
   }, []);
 
   const triggerSearch = (text: string) => {
     if (timerRef.current) window.clearTimeout(timerRef.current);
+    abortRef.current?.abort();
     const trimmed = text.trim();
     if (trimmed.length < 2) {
       setResults([]);
@@ -46,15 +52,19 @@ export function LocationCombobox({
       return;
     }
     timerRef.current = window.setTimeout(async () => {
+      const ctrl = new AbortController();
+      abortRef.current = ctrl;
       try {
-        const items = await api.searchLocations(trimmed);
+        const items = await api.searchLocations(trimmed, ctrl.signal);
+        if (ctrl.signal.aborted) return;
         setResults(items);
         setActiveIdx(-1);
         setOpen(items.length > 0);
-      } catch {
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
         setResults([]);
       }
-    }, 180);
+    }, 130);
   };
 
   const selectItem = (item: LocationSuggestion) => {

@@ -1,6 +1,6 @@
-/** Centralized reactive application state using React Context (zero external store boilerplate). */
+/** Centralized reactive state split into AppContext (persistent UI) and MapInteractionContext (high-frequency hover/focus). */
 
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import type { Locale } from '../lib/i18n';
 import type { RouteOption, RoutePlanResponse } from '../types/api';
 
@@ -27,12 +27,10 @@ interface AppState {
   selectedStationId: number | null;
   activeLineFilter: string | null;
 
-  // Map layer visibility
   showTracks: boolean;
   showTrains: boolean;
   showStations: boolean;
 
-  // Planner form & live results
   origin: EndpointValue;
   destination: EndpointValue;
   mode: 'leave_now' | 'arrive_by';
@@ -42,10 +40,8 @@ interface AppState {
   planResponse: RoutePlanResponse | null;
   selectedRouteIndex: number;
   inspectingRouteDetail: boolean;
-  hoveredLegIndex: number | null;
-  mapFocus: MapFocusTarget | null;
+  selectedRoute: RouteOption | null;
 
-  // Actions
   toggleTheme: () => void;
   setLocale: (loc: Locale) => void;
   setActiveTab: (tab: RailTab) => void;
@@ -64,13 +60,18 @@ interface AppState {
   setPlanResponse: (res: RoutePlanResponse | null) => void;
   selectRoute: (idx: number, openDetail?: boolean) => void;
   setInspectingRouteDetail: (v: boolean) => void;
+}
+
+interface MapInteractionState {
+  hoveredLegIndex: number | null;
+  mapFocus: MapFocusTarget | null;
   setHoveredLegIndex: (idx: number | null) => void;
   focusMapOnCoords: (coords: [number, number][]) => void;
   focusMapOnPoint: (center: [number, number], zoom?: number) => void;
-  selectedRoute: RouteOption | null;
 }
 
 const AppContext = createContext<AppState | null>(null);
+const MapInteractionContext = createContext<MapInteractionState | null>(null);
 
 function detectInitialTheme(): ThemeMode {
   const saved = localStorage.getItem('aot_theme');
@@ -104,6 +105,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [planResponse, setPlanResponseState] = useState<RoutePlanResponse | null>(null);
   const [selectedRouteIndex, setSelectedRouteIndex] = useState(0);
   const [inspectingRouteDetail, setInspectingRouteDetail] = useState(false);
+
   const [hoveredLegIndex, setHoveredLegIndex] = useState<number | null>(null);
   const [mapFocus, setMapFocus] = useState<MapFocusTarget | null>(null);
 
@@ -136,11 +138,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const swapEndpoints = useCallback(() => {
-    setOrigin((prevOrigin) => {
-      setDestination(prevOrigin);
-      return destination;
-    });
-  }, [destination]);
+    setOrigin(destination);
+    setDestination(origin);
+  }, [origin, destination]);
 
   const setPlanResponse = useCallback((res: RoutePlanResponse | null) => {
     setPlanResponseState(res);
@@ -172,53 +172,89 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       ? planResponse.routes[selectedRouteIndex]
       : null;
 
+  const appValue = useMemo<AppState>(
+    () => ({
+      theme,
+      locale,
+      activeTab,
+      selectedStationId,
+      activeLineFilter,
+      showTracks,
+      showTrains,
+      showStations,
+      origin,
+      destination,
+      mode,
+      arriveBy,
+      bufferProfile,
+      accessibleOnly,
+      planResponse,
+      selectedRouteIndex,
+      inspectingRouteDetail,
+      selectedRoute,
+      toggleTheme,
+      setLocale,
+      setActiveTab,
+      openStation,
+      toggleLineFilter,
+      setShowTracks,
+      setShowTrains,
+      setShowStations,
+      setOrigin,
+      setDestination,
+      swapEndpoints,
+      setMode,
+      setArriveBy,
+      setBufferProfile,
+      setAccessibleOnly,
+      setPlanResponse,
+      selectRoute,
+      setInspectingRouteDetail,
+    }),
+    [
+      theme,
+      locale,
+      activeTab,
+      selectedStationId,
+      activeLineFilter,
+      showTracks,
+      showTrains,
+      showStations,
+      origin,
+      destination,
+      mode,
+      arriveBy,
+      bufferProfile,
+      accessibleOnly,
+      planResponse,
+      selectedRouteIndex,
+      inspectingRouteDetail,
+      selectedRoute,
+      toggleTheme,
+      setLocale,
+      setActiveTab,
+      openStation,
+      toggleLineFilter,
+      swapEndpoints,
+      setPlanResponse,
+      selectRoute,
+    ]
+  );
+
+  const mapValue = useMemo<MapInteractionState>(
+    () => ({
+      hoveredLegIndex,
+      mapFocus,
+      setHoveredLegIndex,
+      focusMapOnCoords,
+      focusMapOnPoint,
+    }),
+    [hoveredLegIndex, mapFocus, focusMapOnCoords, focusMapOnPoint]
+  );
+
   return (
-    <AppContext.Provider
-      value={{
-        theme,
-        locale,
-        activeTab,
-        selectedStationId,
-        activeLineFilter,
-        showTracks,
-        showTrains,
-        showStations,
-        origin,
-        destination,
-        mode,
-        arriveBy,
-        bufferProfile,
-        accessibleOnly,
-        planResponse,
-        selectedRouteIndex,
-        inspectingRouteDetail,
-        hoveredLegIndex,
-        mapFocus,
-        toggleTheme,
-        setLocale,
-        setActiveTab,
-        openStation,
-        toggleLineFilter,
-        setShowTracks,
-        setShowTrains,
-        setShowStations,
-        setOrigin,
-        setDestination,
-        swapEndpoints,
-        setMode,
-        setArriveBy,
-        setBufferProfile,
-        setAccessibleOnly,
-        setPlanResponse,
-        selectRoute,
-        setInspectingRouteDetail,
-        setHoveredLegIndex,
-        focusMapOnCoords,
-        focusMapOnPoint,
-        selectedRoute,
-      }}
-    >
-      {children}
+    <AppContext.Provider value={appValue}>
+      <MapInteractionContext.Provider value={mapValue}>{children}</MapInteractionContext.Provider>
     </AppContext.Provider>
   );
 }
@@ -226,5 +262,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 export function useAppStore(): AppState {
   const ctx = useContext(AppContext);
   if (!ctx) throw new Error('useAppStore must be used inside AppProvider');
+  return ctx;
+}
+
+export function useMapInteraction(): MapInteractionState {
+  const ctx = useContext(MapInteractionContext);
+  if (!ctx) throw new Error('useMapInteraction must be used inside AppProvider');
   return ctx;
 }

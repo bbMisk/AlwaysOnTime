@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import math
+import re
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from app.domain.realtime import Arrival, LineHealthStatus
+
+_HHMM_RE = re.compile(r"^([01]?\d|2[0-3]):[0-5]\d$")
 
 
 class GeoPoint(BaseModel):
@@ -38,6 +42,22 @@ class RoutePlanRequest(BaseModel):
     mode: Literal["leave_now", "arrive_by"] = "leave_now"
     arrive_by: str | None = Field(default=None, description="Target NYC local arrival time in HH:MM (24h)")
     buffer_profile: Literal["standard", "zero_risk"] = "standard"
+
+    @model_validator(mode="after")
+    def _validate_coordinates_and_time(self) -> RoutePlanRequest:
+        for val in (self.origin_lat, self.origin_lon, self.dest_lat, self.dest_lon):
+            if val is not None and not math.isfinite(val):
+                raise ValueError("Coordinates must be finite numbers.")
+        if (self.origin_lat is None) != (self.origin_lon is None):
+            raise ValueError("origin_lat and origin_lon must both be provided or both omitted.")
+        if (self.dest_lat is None) != (self.dest_lon is None):
+            raise ValueError("dest_lat and dest_lon must both be provided or both omitted.")
+        if self.arrive_by is not None:
+            cleaned = self.arrive_by.strip()
+            if cleaned and not _HHMM_RE.match(cleaned):
+                raise ValueError("arrive_by must use 24-hour HH:MM format (e.g. '09:00').")
+            self.arrive_by = cleaned or None
+        return self
 
 
 class RouteStop(BaseModel):

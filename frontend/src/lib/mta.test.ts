@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { ALL_SUBWAY_LINES, formatDistance, formatLineLabel, getLineColor } from './mta';
-import { t } from './i18n';
+import {
+  ALL_SUBWAY_LINES,
+  formatDistance,
+  formatLineLabel,
+  getLineColor,
+  getLineDisplayName,
+} from './mta';
+import { t, translateStrategyBadge } from './i18n';
 
 describe('MTA color & formatting utilities', () => {
   it('returns high-contrast dark text on yellow BMT Broadway lines', () => {
@@ -9,11 +15,15 @@ describe('MTA color & formatting utilities', () => {
     }
   });
 
-  it('normalizes shuttle labels to S', () => {
+  it('normalizes shuttle labels to S while preserving distinct accessible names', () => {
     expect(formatLineLabel('GS')).toBe('S');
     expect(formatLineLabel('FS')).toBe('S');
     expect(formatLineLabel('H')).toBe('S');
     expect(formatLineLabel('A')).toBe('A');
+    expect(getLineDisplayName('GS')).toContain('42 St');
+    expect(getLineDisplayName('FS')).toContain('Franklin');
+    expect(getLineDisplayName('H')).toContain('Rockaway');
+    expect(getLineDisplayName('SI')).toContain('Staten Island');
   });
 
   it('formats meters and kilometers cleanly', () => {
@@ -27,8 +37,11 @@ describe('MTA color & formatting utilities', () => {
 });
 
 describe('i18n translations', () => {
-  it('resolves EN and ES strings', () => {
+  it('resolves EN and ES strings and strategy badges', () => {
     expect(t('en', 'arriveBy')).toBe('Arrive by');
     expect(t('es', 'arriveBy')).toBe('Llegar a las');
+    expect(translateStrategyBadge('es', 'Safest Bet')).toBe('Más Segura');
+    expect(translateStrategyBadge('es', 'Avoids L')).toBe('Evita L');
+    expect(translateStrategyBadge('en', 'Fastest')).toBe('Fastest');
   });
 });

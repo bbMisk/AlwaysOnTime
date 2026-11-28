@@ -72,3 +72,24 @@ def test_avoid_lines_produces_contingency_corridor() -> None:
     bypass = find_best_itinerary(graph, orig, dest, avoid_lines={"L"})
     assert bypass is not None
     assert "L" not in bypass.lines_used
+
+
+def test_in_memory_entrances_and_complex_siblings() -> None:
+    ds = load_seed_snapshot()
+    assert ds is not None
+    stations = [st.model_copy(update={"id": idx + 1}) for idx, st in enumerate(ds.stations)]
+    id_by_gtfs = {st.gtfs_stop_id: st.id for st in stations}
+    entrances = [
+        ent.model_copy(update={"id": i + 1, "station_id": id_by_gtfs[ent.gtfs_stop_id]})
+        for i, ent in enumerate(ds.entrances)
+        if ent.gtfs_stop_id in id_by_gtfs
+    ]
+    graph = TransitGraph(stations, ds.track_edges, ds.transfers, ds.track_shapes, entrances=entrances)
+
+    tsq = graph.by_gtfs["127"]
+    nearest = graph.find_nearest_entrance(tsq.latitude, tsq.longitude, tsq.id, require_entry=True)
+    assert nearest is not None
+    assert nearest.station_id == tsq.id
+    siblings = graph.get_complex_siblings(tsq.complex_id, exclude_station_id=tsq.id)
+    assert len(siblings) >= 2
+    assert all(s.id != tsq.id for s in siblings)

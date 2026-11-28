@@ -1,8 +1,9 @@
-"""Pure state-expanded multi-corridor NYC Subway Dijkstra router (zero I/O)."""
+"""Pure state-expanded A* multi-corridor NYC Subway router (zero I/O)."""
 
 from __future__ import annotations
 
 import heapq
+import math
 from dataclasses import dataclass
 
 from app.domain.transit import Station, base_route_id
@@ -11,6 +12,11 @@ from app.engine.graph import TransitGraph
 
 HIGH_FREQ_LINES = frozenset({"1", "2", "3", "4", "5", "6", "7", "A", "E", "F", "L", "N", "Q", "GS"})
 MED_FREQ_LINES = frozenset({"B", "C", "D", "J", "M", "R", "W"})
+
+# Admissible upper bound on NYC subway average speed (~72 mph = 32 m/s) for A* heuristic
+_MAX_SUBWAY_SPEED_MPS = 32.0
+_NYC_LAT_M = 111_000.0
+_NYC_LON_M = 84_000.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,114 +74,162 @@ def find_best_itinerary(
     excluded_stops: set[str] | None = None,
     prefer_high_frequency: bool = False,
 ) -> RawItinerary | None:
-    """Run state-expanded Dijkstra over `(gtfs_stop_id, line_id, transfers_used)`."""
+    """Run state-expanded A* over `(gtfs_stop_id, line_id, transfers_used)`."""
     if not origin_candidates or not dest_candidates:
         return None
 
     avoid = {base_route_id(line) for line in (avoid_lines or set())}
     penalties = line_penalties_sec or {}
 
-    dest_walk: dict[str, tuple[float, float]] = {
-        st.gtfs_stop_id: (walk_m / WALKING_SPEED_MPS, walk_m) for st, walk_m in dest_candidates
-    }
+    dest_walk: dict[str, tuple[float, float]] = {}
+    dest_coords: list[tuple[float, float, float]] = []
+    for st, walk_m in dest_candidates:
+        w_sec = walk_m / WALKING_SPEED_MPS
+        dest_walk[st.gtfs_stop_id] = (w_sec, walk_m)
+        dest_coords.append((st.latitude, st.longitude, w_sec * walk_weight))
+
+    # Admissible heuristic cache: lower bound on remaining cost from `stop_id` to destination
+    h_cache: dict[str, float] = {}
+    by_gtfs = graph.by_gtfs
+
+    def _heuristic(stop_id: str) -> float:
+        cached = h_cache.get(stop_id)
+        if cached is not None:
+            return cached
+        st = by_gtfs[stop_id]
+        slat, slon = st.latitude, st.longitude
+        best_h = float("inf")
+        for dlat, dlon, dw_cost in dest_coords:
+            dy = (slat - dlat) * _NYC_LAT_M
+            dx = (slon - dlon) * _NYC_LON_M
+            # Slight 0.96 factor guarantees flat-earth distance never overestimates geodesic
+            h_val = (math.hypot(dx, dy) * 0.96) / _MAX_SUBWAY_SPEED_MPS + dw_cost
+            if h_val < best_h:
+                best_h = h_val
+        h_cache[stop_id] = best_h
+        return best_h
+
     origin_walk: dict[str, tuple[float, float]] = {}
 
     State = tuple[str, str, int]
-    pq: list[tuple[float, float, int, str, str]] = []
-    best_cost: dict[State, float] = {}
+    # Priority queue tuple: (f_score, g_cost, real_sec, transfers_used, stop_id, line_id)
+    pq: list[tuple[float, float, float, int, str, str]] = []
+    # Monotonic dominance table: best_costs[(stop, line)][t] = best cost with <= t transfers
+    inf = float("inf")
+    slots_n = max_transfers + 1
+    best_costs: dict[tuple[str, str], list[float]] = {}
     parent: dict[State, tuple[State | None, str, float]] = {}
+
+    def _try_relax(stop_id: str, line_id: str, tr_used: int, g_cost: float) -> bool:
+        key = (stop_id, line_id)
+        slots = best_costs.get(key)
+        if slots is None:
+            slots = [inf] * slots_n
+            best_costs[key] = slots
+        elif g_cost >= slots[tr_used]:
+            return False
+        for t in range(tr_used, slots_n):
+            if g_cost < slots[t]:
+                slots[t] = g_cost
+            else:
+                break
+        return True
 
     for st, walk_m in origin_candidates:
         sid = st.gtfs_stop_id
         walk_sec = walk_m / WALKING_SPEED_MPS
         origin_walk[sid] = (walk_sec, walk_m)
+        h_val = _heuristic(sid)
         for line_id in graph.lines_at_stop.get(sid, ()):
             if line_id in avoid:
                 continue
             wait = _expected_wait_sec(line_id, prefer_high_frequency)
-            cost = walk_sec * walk_weight + wait + penalties.get(line_id, 0.0)
-            state: State = (sid, line_id, 0)
-            if cost < best_cost.get(state, float("inf")):
-                best_cost[state] = cost
-                parent[state] = (None, "board", walk_sec)
-                heapq.heappush(pq, (cost, walk_sec + wait, 0, sid, line_id))
+            g_cost = walk_sec * walk_weight + wait + penalties.get(line_id, 0.0)
+            if _try_relax(sid, line_id, 0, g_cost):
+                parent[(sid, line_id, 0)] = (None, "board", walk_sec)
+                heapq.heappush(pq, (g_cost + h_val, g_cost, walk_sec + wait, 0, sid, line_id))
 
-    best_goal_cost = float("inf")
+    best_goal_cost = inf
     best_goal_state: State | None = None
     best_goal_real_sec = 0.0
 
-    while pq:
-        cost, real_sec, tr_used, stop_id, line_id = heapq.heappop(pq)
-        state = (stop_id, line_id, tr_used)
-        if cost > best_cost.get(state, float("inf")) + 1e-6:
-            continue
-        if cost >= best_goal_cost:
-            break
+    rail_adj = graph.rail_adj
+    lines_at_stop = graph.lines_at_stop
+    transfers = graph.transfers
 
+    while pq:
+        f_score, g_cost, real_sec, tr_used, stop_id, line_id = heapq.heappop(pq)
+        if f_score >= best_goal_cost:
+            break
+        if g_cost > best_costs[(stop_id, line_id)][tr_used] + 1e-6:
+            continue
+
+        state: State = (stop_id, line_id, tr_used)
         prev_info = parent.get(state)
         has_ridden = prev_info is not None and prev_info[0] is not None
 
         if has_ridden and stop_id in dest_walk:
             d_walk_sec, _ = dest_walk[stop_id]
-            total_cost = cost + d_walk_sec * walk_weight
+            total_cost = g_cost + d_walk_sec * walk_weight
             if total_cost < best_goal_cost:
                 best_goal_cost = total_cost
                 best_goal_state = state
                 best_goal_real_sec = real_sec + d_walk_sec
 
         # Continue along current line
-        for nxt_stop, travel_sec in graph.rail_adj.get((stop_id, line_id), ()):
-            nxt_state: State = (nxt_stop, line_id, tr_used)
-            nxt_cost = cost + travel_sec
-            if nxt_cost < best_cost.get(nxt_state, float("inf")):
-                best_cost[nxt_state] = nxt_cost
-                parent[nxt_state] = (state, "ride", float(travel_sec))
-                heapq.heappush(pq, (nxt_cost, real_sec + travel_sec, tr_used, nxt_stop, line_id))
+        for nxt_stop, travel_sec in rail_adj.get((stop_id, line_id), ()):
+            nxt_cost = g_cost + travel_sec
+            if nxt_cost >= best_goal_cost:
+                continue
+            nxt_f = nxt_cost + _heuristic(nxt_stop)
+            if nxt_f < best_goal_cost and _try_relax(nxt_stop, line_id, tr_used, nxt_cost):
+                parent[(nxt_stop, line_id, tr_used)] = (state, "ride", float(travel_sec))
+                heapq.heappush(pq, (nxt_f, nxt_cost, real_sec + travel_sec, tr_used, nxt_stop, line_id))
 
         if not has_ridden or tr_used >= max_transfers:
             continue
 
-        cur_st = graph.by_gtfs[stop_id]
+        cur_st = by_gtfs[stop_id]
         if accessible_only and cur_st.accessible < 1:
             continue
         if excluded_stops and stop_id in excluded_stops:
             continue
 
+        nxt_tr = tr_used + 1
+
         # Same-station platform transfer
-        for other_line in graph.lines_at_stop.get(stop_id, ()):
+        cur_h = _heuristic(stop_id)
+        for other_line in lines_at_stop.get(stop_id, ()):
             if other_line == line_id or other_line in avoid:
                 continue
             wait = _expected_wait_sec(other_line, prefer_high_frequency)
             step_real = 90.0 + wait
-            step_cost = step_real + transfer_penalty_sec + penalties.get(other_line, 0.0)
-            nxt_state = (stop_id, other_line, tr_used + 1)
-            nxt_cost = cost + step_cost
-            if nxt_cost < best_cost.get(nxt_state, float("inf")):
-                best_cost[nxt_state] = nxt_cost
-                parent[nxt_state] = (state, "transfer", step_real)
-                heapq.heappush(pq, (nxt_cost, real_sec + step_real, tr_used + 1, stop_id, other_line))
+            nxt_cost = g_cost + step_real + transfer_penalty_sec + penalties.get(other_line, 0.0)
+            nxt_f = nxt_cost + cur_h
+            if nxt_f < best_goal_cost and _try_relax(stop_id, other_line, nxt_tr, nxt_cost):
+                parent[(stop_id, other_line, nxt_tr)] = (state, "transfer", step_real)
+                heapq.heappush(pq, (nxt_f, nxt_cost, real_sec + step_real, nxt_tr, stop_id, other_line))
 
         # Official MTA complex transfer
-        for other_stop, min_tr_sec in graph.transfers.get(stop_id, ()):
-            other_st = graph.by_gtfs.get(other_stop)
+        for other_stop, min_tr_sec in transfers.get(stop_id, ()):
+            other_st = by_gtfs.get(other_stop)
             if other_st is None:
                 continue
             if accessible_only and other_st.accessible < 1:
                 continue
             if excluded_stops and other_stop in excluded_stops:
                 continue
-            for other_line in graph.lines_at_stop.get(other_stop, ()):
+            other_h = _heuristic(other_stop)
+            for other_line in lines_at_stop.get(other_stop, ()):
                 if other_line == line_id or other_line in avoid:
                     continue
                 wait = _expected_wait_sec(other_line, prefer_high_frequency)
                 step_real = float(min_tr_sec) + wait
-                step_cost = step_real + transfer_penalty_sec + penalties.get(other_line, 0.0)
-                nxt_state = (other_stop, other_line, tr_used + 1)
-                nxt_cost = cost + step_cost
-                if nxt_cost < best_cost.get(nxt_state, float("inf")):
-                    best_cost[nxt_state] = nxt_cost
-                    parent[nxt_state] = (state, "transfer", step_real)
-                    heapq.heappush(pq, (nxt_cost, real_sec + step_real, tr_used + 1, other_stop, other_line))
+                nxt_cost = g_cost + step_real + transfer_penalty_sec + penalties.get(other_line, 0.0)
+                nxt_f = nxt_cost + other_h
+                if nxt_f < best_goal_cost and _try_relax(other_stop, other_line, nxt_tr, nxt_cost):
+                    parent[(other_stop, other_line, nxt_tr)] = (state, "transfer", step_real)
+                    heapq.heappush(pq, (nxt_f, nxt_cost, real_sec + step_real, nxt_tr, other_stop, other_line))
 
     if best_goal_state is None:
         return None
@@ -218,7 +272,7 @@ def find_best_itinerary(
                         transfer_from_station=cur_tr_from,
                     )
                 )
-            prev_stop_name = graph.by_gtfs[cur_stops[-1]].name if cur_stops else None
+            prev_stop_name = by_gtfs[cur_stops[-1]].name if cur_stops else None
             cur_line = line_id
             cur_stops = [stop_id]
             cur_ride = 0.0
@@ -244,8 +298,8 @@ def find_best_itinerary(
     orig_sid = segments[0].from_stop_id
     dest_sid = segments[-1].to_stop_id
     return RawItinerary(
-        origin_station=graph.by_gtfs[orig_sid],
-        dest_station=graph.by_gtfs[dest_sid],
+        origin_station=by_gtfs[orig_sid],
+        dest_station=by_gtfs[dest_sid],
         origin_walk_m=origin_walk[orig_sid][1],
         dest_walk_m=dest_walk[dest_sid][1],
         segments=tuple(segments),
@@ -267,11 +321,17 @@ def generate_corridor_pool(
     """Discover a diverse pool of distinct NYC subway corridors for live evaluation."""
     pool: list[RawItinerary] = []
     seen_pairs: set[tuple[str, str]] = set()
+    excluded_trunks: set[str] = set()
 
-    def _add(itin: RawItinerary | None) -> None:
+    def _add(itin: RawItinerary | None) -> bool:
         if itin and itin.station_pair_key not in seen_pairs:
             seen_pairs.add(itin.station_pair_key)
             pool.append(itin)
+            seg0 = itin.segments[0]
+            excluded_trunks.update(graph.equivalent_lines_for_leg(seg0.from_stop_id, seg0.to_stop_id))
+            excluded_trunks.add(seg0.line)
+            return True
+        return False
 
     r_fast = find_best_itinerary(
         graph,
@@ -312,15 +372,9 @@ def generate_corridor_pool(
         )
     )
 
-    # Iteratively discover additional distinct corridors by excluding already-seen first-leg trunks
-    excluded_trunks: set[str] = set()
     for _ in range(3):
         if len(pool) >= max_corridors:
             break
-        for existing in pool:
-            seg0 = existing.segments[0]
-            excluded_trunks |= graph.equivalent_lines_for_leg(seg0.from_stop_id, seg0.to_stop_id)
-            excluded_trunks.add(seg0.line)
         alt = find_best_itinerary(
             graph,
             origin_candidates,
@@ -336,9 +390,7 @@ def generate_corridor_pool(
             break
         if r_fast and alt.estimated_total_sec > r_fast.estimated_total_sec + 900:
             break
-        prev_n = len(pool)
-        _add(alt)
-        if len(pool) == prev_n:
+        if not _add(alt):
             break
 
     return pool

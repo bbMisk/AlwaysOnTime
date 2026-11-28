@@ -94,3 +94,63 @@ def test_auth_rejects_forged_tokens_and_isolates_guest_favorites(test_settings: 
         assert c2.delete(f"/api/v1/favorites/{fav_id}").status_code == 404
 
         assert c1.delete(f"/api/v1/favorites/{fav_id}").status_code == 200
+
+
+def test_etag_304_and_gzip_compression(client: TestClient) -> None:
+    shapes = client.get("/api/v1/network/shapes", headers={"Accept-Encoding": "gzip"})
+    assert shapes.status_code == 200
+    assert shapes.headers.get("content-encoding") == "gzip"
+    etag = shapes.headers.get("etag")
+    assert etag
+    assert "max-age=3600" in shapes.headers.get("cache-control", "")
+
+    not_mod = client.get("/api/v1/network/shapes", headers={"If-None-Match": etag})
+    assert not_mod.status_code == 304
+    assert not_mod.content == b""
+
+    stations = client.get("/api/v1/stations", headers={"Accept-Encoding": "gzip"})
+    assert stations.status_code == 200
+    assert stations.headers.get("content-encoding") == "gzip"
+    st_etag = stations.headers.get("etag")
+    assert st_etag
+    assert client.get("/api/v1/stations", headers={"If-None-Match": st_etag}).status_code == 304
+
+
+def test_route_plan_strict_validation_and_error_paths(client: TestClient) -> None:
+    # Half-specified origin coordinates rejected cleanly (422)
+    r_half = client.post(
+        "/api/v1/routes/plan",
+        json={"origin": "Times Sq", "origin_lat": 40.75, "destination": "Columbia"},
+    )
+    assert r_half.status_code == 422
+
+    # Invalid arrive_by format rejected cleanly (422)
+    r_bad_time = client.post(
+        "/api/v1/routes/plan",
+        json={
+            "origin": "Times Sq",
+            "origin_lat": 40.758,
+            "origin_lon": -73.9855,
+            "destination": "Columbia",
+            "dest_lat": 40.8075,
+            "dest_lon": -73.9626,
+            "mode": "arrive_by",
+            "arrive_by": "25:99",
+        },
+    )
+    assert r_bad_time.status_code == 422
+
+    # Out-of-NYC coordinates return clean 400 error JSON
+    r_far = client.post(
+        "/api/v1/routes/plan",
+        json={
+            "origin": "Null Island",
+            "origin_lat": 0.0,
+            "origin_lon": 0.0,
+            "destination": "Columbia",
+            "dest_lat": 40.8075,
+            "dest_lon": -73.9626,
+        },
+    )
+    assert r_far.status_code == 400
+    assert "detail" in r_far.json()

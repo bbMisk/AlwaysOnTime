@@ -47,9 +47,9 @@ class AppContainer:
             firebase_credentials_path=settings.firebase_credentials_path,
         )
 
-        self.planner = PlannerService(self.repo, self.graph, self.mta, self.geocoder)
+        self.planner = PlannerService(self.graph, self.mta, self.geocoder)
         self.network = NetworkService(self.graph, self.mta)
-        self.stations = StationService(self.repo, self.graph, self.mta)
+        self.stations = StationService(self.graph, self.mta)
         self.favorites = FavoritesService(self.repo, self.mta)
 
     def _ensure_seeded(self) -> None:
@@ -69,11 +69,13 @@ class AppContainer:
         logger.info("Seeded AlwaysOnTime v3 SQLite store: %s", stats)
 
     def _build_graph(self) -> TransitGraph:
+        stations, entrances, edges, transfers, shapes = self.repo.load_graph_snapshot()
         return TransitGraph(
-            stations=self.repo.list_stations(),
-            track_edges=self.repo.list_track_edges(),
-            transfers=self.repo.list_transfers(),
-            track_shapes=self.repo.list_track_shapes(),
+            stations=stations,
+            track_edges=edges,
+            transfers=transfers,
+            track_shapes=shapes,
+            entrances=entrances,
         )
 
     async def aclose(self) -> None:

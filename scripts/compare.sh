@@ -20,6 +20,7 @@ fi
 
 PIDS=()
 cleanup() {
+  trap - INT TERM EXIT
   echo ""
   echo "[compare] Shutting down comparison servers..."
   for pid in "${PIDS[@]:-}"; do
@@ -30,6 +31,15 @@ cleanup() {
   wait 2>/dev/null || true
 }
 trap cleanup INT TERM EXIT
+
+# Stop any stale AlwaysOnTime processes still holding local compare ports
+for port in "$V2_PORT" 5056 "$V3_PORT" "$COMPARE_PORT"; do
+  stale="$(lsof -tiTCP:"$port" -sTCP:LISTEN 2>/dev/null || true)"
+  if [[ -n "$stale" ]]; then
+    kill $stale 2>/dev/null || true
+  fi
+done
+sleep 0.3
 
 echo "[compare] Starting Previous v2 (Flask) on http://127.0.0.1:${V2_PORT} ..."
 (
